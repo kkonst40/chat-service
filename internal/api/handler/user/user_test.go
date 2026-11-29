@@ -37,6 +37,76 @@ func (s *fakeUserService) DeleteChatUser(context.Context, uuid.UUID, uuid.UUID, 
 	return s.deleteChatErr
 }
 
+func TestHandlerSuccessStatusCodes(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000410")
+	targetID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000411")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000412")
+
+	tests := []struct {
+		name         string
+		body         string
+		call         func(*Handler, http.ResponseWriter, *http.Request)
+		wantStatus   int
+		wantJSONBody bool
+	}{
+		{
+			name: "get users",
+			call: func(h *Handler, w http.ResponseWriter, r *http.Request) {
+				h.GetChatUsers(w, r)
+			},
+			wantStatus:   http.StatusOK,
+			wantJSONBody: true,
+		},
+		{
+			name: "add users",
+			body: `{"userNames":["alice"]}`,
+			call: func(h *Handler, w http.ResponseWriter, r *http.Request) {
+				h.AddChatUsers(w, r)
+			},
+			wantStatus: http.StatusOK,
+		},
+		{
+			name: "update role",
+			body: `{"role":"admin"}`,
+			call: func(h *Handler, w http.ResponseWriter, r *http.Request) {
+				h.UpdateChatUserRole(w, r)
+			},
+			wantStatus: http.StatusOK,
+		},
+		{
+			name: "delete user",
+			call: func(h *Handler, w http.ResponseWriter, r *http.Request) {
+				h.DeleteChatUser(w, r)
+			},
+			wantStatus: http.StatusOK,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			request := httptest.NewRequest(
+				http.MethodPost,
+				"/chatusers/"+chatID.String()+"/"+targetID.String(),
+				strings.NewReader(tt.body),
+			)
+			request.SetPathValue("chatId", chatID.String())
+			request.SetPathValue("userId", targetID.String())
+			request = request.WithContext(auth.ContextWithUserID(request.Context(), requesterID))
+
+			userHandler := New(&fakeUserService{}, handler.NewValidator())
+			recorder := httptest.NewRecorder()
+			tt.call(userHandler, recorder, request)
+
+			if recorder.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", recorder.Code, tt.wantStatus)
+			}
+			if tt.wantJSONBody && !strings.Contains(recorder.Body.String(), `"users"`) {
+				t.Fatalf("response body = %q, want users field", recorder.Body.String())
+			}
+		})
+	}
+}
+
 func TestHandlerErrorStatusCodes(t *testing.T) {
 	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000400")
 	targetID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000401")
