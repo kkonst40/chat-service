@@ -145,6 +145,14 @@ func (s *Service) CreateGroupChat(ctx context.Context, name string, userNames []
 	}
 	slog.DebugContext(ctx, "chat created")
 
+	audit.Success(
+		ctx,
+		"chat.created",
+		"actor_id", requesterID,
+		"chat_id", chat.ID,
+		"target_ids", userIDs,
+	)
+
 	// The repository already inserted the creator and all initial participants.
 	// Calling AddChatUsers here would re-run its authorization/limit checks after
 	// the chat was committed and could turn a successful creation into an error.
@@ -155,14 +163,6 @@ func (s *Service) CreateGroupChat(ctx context.Context, name string, userNames []
 			Name: name,
 		},
 	})
-
-	audit.Success(
-		ctx,
-		"chat.created",
-		"actor_id", requesterID,
-		"chat_id", chat.ID,
-		"target_ids", userIDs,
-	)
 
 	return chat, nil
 }
@@ -198,14 +198,6 @@ func (s *Service) CreatePersonalChat(ctx context.Context, userID1 uuid.UUID, use
 	}
 	slog.DebugContext(ctx, "personal chat created")
 
-	s.dispatcher.Publish(event.Event{
-		Type:   event.CreateChat,
-		ChatID: newID,
-		Payload: event.CreateChatEvent{
-			Name: "",
-		},
-	})
-
 	audit.Success(
 		ctx,
 		"chat.created",
@@ -213,6 +205,14 @@ func (s *Service) CreatePersonalChat(ctx context.Context, userID1 uuid.UUID, use
 		"chat_id", chat.ID,
 		"target_id", userID2,
 	)
+
+	s.dispatcher.Publish(event.Event{
+		Type:   event.CreateChat,
+		ChatID: newID,
+		Payload: event.CreateChatEvent{
+			Name: "",
+		},
+	})
 
 	return chat, nil
 }
@@ -233,6 +233,14 @@ func (s *Service) UpdateChatName(ctx context.Context, chatID uuid.UUID, name str
 	}
 	slog.DebugContext(ctx, "chat name updated")
 
+	audit.Success(
+		ctx,
+		"chat.renamed",
+		"actor_id", requesterID,
+		"chat_id", chatID,
+		"target_id", chatID,
+	)
+
 	s.dispatcher.Publish(event.Event{
 		Type:   event.UpdateChat,
 		ChatID: chatID,
@@ -240,8 +248,6 @@ func (s *Service) UpdateChatName(ctx context.Context, chatID uuid.UUID, name str
 			Name: name,
 		},
 	})
-
-	audit.Success(ctx, "chat.renamed", "actor_id", requesterID, "chat_id", chatID)
 
 	return nil
 }
@@ -264,12 +270,6 @@ func (s *Service) DeleteChat(ctx context.Context, chatID uuid.UUID, requesterID 
 	}
 	slog.DebugContext(ctx, "chat deleted")
 
-	s.dispatcher.Publish(event.Event{
-		Type:    event.DeleteChat,
-		ChatID:  chatID,
-		Payload: event.DeleteChatEvent{},
-	}, userIDs...)
-
 	audit.Success(
 		ctx,
 		"chat.deleted",
@@ -277,6 +277,12 @@ func (s *Service) DeleteChat(ctx context.Context, chatID uuid.UUID, requesterID 
 		"chat_id", chatID,
 		"target_ids", userIDs,
 	)
+
+	s.dispatcher.Publish(event.Event{
+		Type:    event.DeleteChat,
+		ChatID:  chatID,
+		Payload: event.DeleteChatEvent{},
+	}, userIDs...)
 
 	return nil
 }

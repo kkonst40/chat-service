@@ -262,6 +262,15 @@ func (s *Service) DeleteMessage(ctx context.Context, msgID uuid.UUID, requesterI
 	}
 	slog.DebugContext(ctx, "message deleted")
 
+	audit.Success(
+		ctx,
+		"chat.message.deleted",
+		"actor_id", requesterID,
+		"chat_id", msg.ChatID,
+		"target_id", msgID,
+		"message_id", msgID,
+	)
+
 	s.dispatcher.Publish(event.Event{
 		Type:   event.DeleteMsg,
 		ChatID: msg.ChatID,
@@ -269,14 +278,6 @@ func (s *Service) DeleteMessage(ctx context.Context, msgID uuid.UUID, requesterI
 			MsgID: msgID,
 		},
 	})
-
-	audit.Success(
-		ctx,
-		"chat.message.deleted",
-		"actor_id", requesterID,
-		"chat_id", msg.ChatID,
-		"message_id", msgID,
-	)
 
 	return nil
 }

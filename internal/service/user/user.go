@@ -251,6 +251,16 @@ func (s *Service) AddChatUsers(ctx context.Context, chatID uuid.UUID, userNames 
 	}
 	slog.DebugContext(ctx, "chat users added")
 
+	if len(addedUserIDs) > 0 {
+		audit.Success(
+			ctx,
+			"chat.user.added",
+			"actor_id", requesterID,
+			"chat_id", chatID,
+			"target_ids", addedUserIDs,
+		)
+	}
+
 	recipientIDs = append(recipientIDs, toAdd...)
 
 	for _, addedUserID := range addedUserIDs {
@@ -264,16 +274,6 @@ func (s *Service) AddChatUsers(ctx context.Context, chatID uuid.UUID, userNames 
 				NewUserName: loginByID[addedUserID],
 			},
 		}, recipientIDs...)
-	}
-
-	if len(addedUserIDs) > 0 {
-		audit.Success(
-			ctx,
-			"chat.user.added",
-			"actor_id", requesterID,
-			"chat_id", chatID,
-			"target_ids", addedUserIDs,
-		)
 	}
 
 	return nil
@@ -423,6 +423,14 @@ func (s *Service) deleteChatUserAndPublish(ctx context.Context, chatID, userID, 
 	}
 	slog.DebugContext(ctx, "user deleted")
 
+	audit.Success(
+		ctx,
+		"chat.user.removed",
+		"actor_id", requesterID,
+		"chat_id", chatID,
+		"target_id", userID,
+	)
+
 	s.dispatcher.Publish(event.Event{
 		Type:   event.DeleteChatUser,
 		ChatID: chatID,
@@ -433,14 +441,6 @@ func (s *Service) deleteChatUserAndPublish(ctx context.Context, chatID, userID, 
 			DeletedUserName: logins[userID],
 		},
 	}, userIDs...)
-
-	audit.Success(
-		ctx,
-		"chat.user.removed",
-		"actor_id", requesterID,
-		"chat_id", chatID,
-		"target_id", userID,
-	)
 
 	return nil
 }
