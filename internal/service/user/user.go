@@ -283,43 +283,54 @@ func normalizeUserNames(userNames []string) ([]string, error) {
 func (s *Service) DeleteChatUser(ctx context.Context, chatID uuid.UUID, userID uuid.UUID, requesterID uuid.UUID) error {
 	slog.DebugContext(ctx, "userService.DeleteChatUser", "chatID", chatID)
 
-	if userID == requesterID {
-		err := s.userRepository.DeleteChatUser(ctx, chatID, userID)
-		if err != nil {
-			return fmt.Errorf("delete user %v from chat %v: %w", userID, chatID, err)
+	chat, err := s.chatRepository.GetChat(ctx, chatID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return fmt.Errorf("%w: ID %v", errs.ErrChatNotFound, chatID)
 		}
-		slog.DebugContext(ctx, "user deleted")
-
-		nameMap, err := s.GetUserLogins(ctx, []uuid.UUID{requesterID})
-		if err != nil {
-			return fmt.Errorf("delete user %v from chat %v: %w", userID, chatID, err)
-		}
-
-		s.dispatcher.Publish(event.Event{
-			Type:   event.DeleteChatUser,
-			ChatID: chatID,
-			Payload: event.DeleteUserEvent{
-				UserID:          requesterID,
-				UserName:        nameMap[requesterID],
-				DeletedUserID:   requesterID,
-				DeletedUserName: nameMap[requesterID],
-			},
-		})
-
-		return nil
+		return fmt.Errorf("get chat %v before deleting user: %w", chatID, err)
 	}
 
 	requester, err := s.userRepository.GetChatUser(ctx, chatID, requesterID)
 	if err != nil {
-		if errors.Is(err, errs.ErrUserNotFound) {
+		if errors.Is(err, repository.ErrNotFound) {
+			// Do not reveal whether the chat exists to a non-member.
 			return fmt.Errorf(
 				"%w: user %v is not in chat %v",
-				errs.ErrForbidden,
+				errs.ErrChatNotFound,
 				requesterID,
 				chatID,
 			)
 		}
 		return fmt.Errorf("get requester %v to perform delete: %w", requesterID, err)
+	}
+
+	if userID == requesterID {
+		if !chat.IsGroup {
+			// A personal chat cannot be left by one participant; use chat deletion.
+			// This is a safe interim policy until the product decides whether
+			// leaving should delete the personal chat for both participants.
+			return fmt.Errorf(
+				"%w: personal chat cannot be left; delete the chat instead",
+				errs.ErrConflict,
+			)
+		}
+
+		if requester.Role == model.Owner {
+			owners, err := s.countChatOwners(ctx, chatID)
+			if err != nil {
+				return err
+			}
+			if owners <= 1 {
+				return fmt.Errorf(
+					"%w: OWNER_MUST_TRANSFER: chat %v must keep at least one owner",
+					errs.ErrConflict,
+					chatID,
+				)
+			}
+		}
+
+		return s.deleteChatUserAndPublish(ctx, chatID, userID, requesterID)
 	}
 
 	user, err := s.userRepository.GetChatUser(ctx, chatID, userID)
@@ -330,7 +341,7 @@ func (s *Service) DeleteChatUser(ctx context.Context, chatID uuid.UUID, userID u
 		return fmt.Errorf("get user %v to delete: %w", userID, err)
 	}
 
-	if !(model.UserPriority[requester.Role] > model.UserPriority[user.Role]) {
+	if model.UserPriority[requester.Role] <= model.UserPriority[user.Role] {
 		return fmt.Errorf(
 			"%w: user %v has no permission to delete user %v from chat %v",
 			errs.ErrForbidden,
@@ -340,29 +351,78 @@ func (s *Service) DeleteChatUser(ctx context.Context, chatID uuid.UUID, userID u
 		)
 	}
 
+	return s.deleteChatUserAndPublish(ctx, chatID, userID, requesterID)
+}
+
+func (s *Service) countChatOwners(ctx context.Context, chatID uuid.UUID) (int, error) {
+	users, err := s.userRepository.GetChatUsers(ctx, chatID)
+	if err != nil {
+		return 0, fmt.Errorf("get chat %v users: %w", chatID, err)
+	}
+
+	owners := 0
+	for _, user := range users {
+		if user.Role == model.Owner {
+			owners++
+		}
+	}
+
+	return owners, nil
+}
+
+func (s *Service) deleteChatUserAndPublish(ctx context.Context, chatID, userID, requesterID uuid.UUID) error {
+	userIDs, err := s.userRepository.GetChatUserIDs(ctx, chatID)
+	if err != nil {
+		return fmt.Errorf("get chat %v user ids before delete: %w", chatID, err)
+	}
+	// The deleted user must receive the event too, so the recipient list is
+	// captured before deletion and passed explicitly.
+	userIDs = appendUniqueUserID(userIDs, userID)
+	userIDs = appendUniqueUserID(userIDs, requesterID)
+
+	logins, err := s.GetUserLogins(ctx, []uuid.UUID{requesterID, userID})
+	if err != nil {
+		return fmt.Errorf("get user logins before delete from chat %v: %w", chatID, err)
+	}
+
 	err = s.userRepository.DeleteChatUser(ctx, chatID, userID)
 	if err != nil {
+		if errors.Is(err, repository.ErrLastOwner) {
+			return fmt.Errorf(
+				"%w: OWNER_MUST_TRANSFER: chat %v must keep at least one owner",
+				errs.ErrConflict,
+				chatID,
+			)
+		}
+		if errors.Is(err, repository.ErrNotFound) {
+			return fmt.Errorf("%w: user ID %v, chat ID %v", errs.ErrUserNotFound, userID, chatID)
+		}
 		return fmt.Errorf("delete user %v from chat %v: %w", userID, chatID, err)
 	}
 	slog.DebugContext(ctx, "user deleted")
-
-	nameMap, err := s.GetUserLogins(ctx, []uuid.UUID{requesterID, userID})
-	if err != nil {
-		return fmt.Errorf("delete user %v from chat %v: %w", userID, chatID, err)
-	}
 
 	s.dispatcher.Publish(event.Event{
 		Type:   event.DeleteChatUser,
 		ChatID: chatID,
 		Payload: event.DeleteUserEvent{
 			UserID:          requesterID,
-			UserName:        nameMap[requesterID],
+			UserName:        logins[requesterID],
 			DeletedUserID:   userID,
-			DeletedUserName: nameMap[userID],
+			DeletedUserName: logins[userID],
 		},
-	})
+	}, userIDs...)
 
 	return nil
+}
+
+func appendUniqueUserID(userIDs []uuid.UUID, userID uuid.UUID) []uuid.UUID {
+	for _, id := range userIDs {
+		if id == userID {
+			return userIDs
+		}
+	}
+
+	return append(userIDs, userID)
 }
 
 func (s *Service) UpdateUserRole(ctx context.Context, chatID, userID uuid.UUID, newRole model.Role, requesterID uuid.UUID) error {

@@ -412,7 +412,7 @@ func TestUpdateUserRoleMapsMissingTargetToNotFound(t *testing.T) {
 	}
 }
 
-func newAddChatUsersService(
+func newChatUserTestService(
 	chat model.Chat,
 	users []model.User,
 	ssoClient *fakeSSOClient,
@@ -462,7 +462,7 @@ func TestAddChatUsersPermissionMatrix(t *testing.T) {
 				requesterID: "requester",
 				newUserID:   "newbie",
 			})
-			service, repo, dispatcher := newAddChatUsersService(chat, users, sso)
+			service, repo, dispatcher := newChatUserTestService(chat, users, sso)
 
 			err := service.AddChatUsers(context.Background(), chatID, []string{"newbie"}, requesterID)
 
@@ -526,7 +526,7 @@ func TestAddChatUsersRejectsPersonalChat(t *testing.T) {
 			chat := model.Chat{ID: chatID, IsGroup: false}
 			users := []model.User{{ID: requesterID, ChatID: chatID, Role: tt.requesterRole}}
 			sso := newFakeSSOClient(map[uuid.UUID]string{newUserID: "newbie"})
-			service, repo, _ := newAddChatUsersService(chat, users, sso)
+			service, repo, _ := newChatUserTestService(chat, users, sso)
 
 			err := service.AddChatUsers(context.Background(), chatID, []string{"newbie"}, requesterID)
 			if !errors.Is(err, tt.wantErr) {
@@ -554,7 +554,7 @@ func TestAddChatUsersHidesMissingChatAndNonMember(t *testing.T) {
 
 	t.Run("non-member", func(t *testing.T) {
 		chat := model.Chat{ID: chatID, IsGroup: true}
-		service, repo, _ := newAddChatUsersService(chat, nil, newFakeSSOClient(nil))
+		service, repo, _ := newChatUserTestService(chat, nil, newFakeSSOClient(nil))
 
 		err := service.AddChatUsers(context.Background(), chatID, []string{"newbie"}, requesterID)
 		if !errors.Is(err, errs.ErrChatNotFound) {
@@ -577,7 +577,7 @@ func TestAddChatUsersUnknownLoginIsAtomic(t *testing.T) {
 		requesterID: "requester",
 		knownUserID: "known",
 	})
-	service, repo, dispatcher := newAddChatUsersService(chat, users, sso)
+	service, repo, dispatcher := newChatUserTestService(chat, users, sso)
 
 	err := service.AddChatUsers(context.Background(), chatID, []string{"known", "missing"}, requesterID)
 	if !errors.Is(err, errs.ErrUserNotFound) {
@@ -605,7 +605,7 @@ func TestAddChatUsersDeduplicatesAndIgnoresSelf(t *testing.T) {
 		requesterID: "admin",
 		newUserID:   "newbie",
 	})
-	service, repo, dispatcher := newAddChatUsersService(chat, users, sso)
+	service, repo, dispatcher := newChatUserTestService(chat, users, sso)
 
 	err := service.AddChatUsers(context.Background(), chatID, []string{"newbie", "newbie", "admin"}, requesterID)
 	if err != nil {
@@ -640,7 +640,7 @@ func TestAddChatUsersNoOpWhenAlreadyMember(t *testing.T) {
 		requesterID: "admin",
 		memberID:    "member",
 	})
-	service, repo, dispatcher := newAddChatUsersService(chat, users, sso)
+	service, repo, dispatcher := newChatUserTestService(chat, users, sso)
 
 	err := service.AddChatUsers(context.Background(), chatID, []string{"member"}, requesterID)
 	if err != nil {
@@ -671,7 +671,7 @@ func TestAddChatUsersLimits(t *testing.T) {
 
 		chat := model.Chat{ID: chatID, IsGroup: true}
 		users := []model.User{{ID: requesterID, ChatID: chatID, Role: model.Admin}}
-		service, repo, _ := newAddChatUsersService(chat, users, sso)
+		service, repo, _ := newChatUserTestService(chat, users, sso)
 
 		err := service.AddChatUsers(context.Background(), chatID, names, requesterID)
 		if !errors.Is(err, errs.ErrInvalidRequest) {
@@ -698,7 +698,7 @@ func TestAddChatUsersLimits(t *testing.T) {
 		logins[secondNewID] = "new2"
 
 		chat := model.Chat{ID: chatID, IsGroup: true}
-		service, repo, _ := newAddChatUsersService(chat, users, newFakeSSOClient(logins))
+		service, repo, _ := newChatUserTestService(chat, users, newFakeSSOClient(logins))
 
 		err := service.AddChatUsers(context.Background(), chatID, []string{"new1", "new2"}, requesterID)
 		if !errors.Is(err, errs.ErrConflict) {
@@ -708,6 +708,267 @@ func TestAddChatUsersLimits(t *testing.T) {
 			t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
 		}
 	})
+}
+
+func TestDeleteChatUserSelfRemoval(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000090")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000091")
+	otherOwnerID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000092")
+
+	tests := []struct {
+		name           string
+		isGroup        bool
+		requesterRole  model.Role
+		withOtherOwner bool
+		wantErr        error
+		wantDeleted    bool
+	}{
+		{
+			name:          "last owner cannot leave group",
+			isGroup:       true,
+			requesterRole: model.Owner,
+			wantErr:       errs.ErrConflict,
+		},
+		{
+			name:           "owner can leave group with another owner",
+			isGroup:        true,
+			requesterRole:  model.Owner,
+			withOtherOwner: true,
+			wantDeleted:    true,
+		},
+		{
+			name:          "admin can leave group",
+			isGroup:       true,
+			requesterRole: model.Admin,
+			wantDeleted:   true,
+		},
+		{
+			name:          "common can leave group",
+			isGroup:       true,
+			requesterRole: model.Common,
+			wantDeleted:   true,
+		},
+		{
+			name:           "owner cannot leave personal chat",
+			isGroup:        false,
+			requesterRole:  model.Owner,
+			withOtherOwner: true,
+			wantErr:        errs.ErrConflict,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			chat := model.Chat{ID: chatID, IsGroup: tt.isGroup}
+			users := []model.User{{ID: requesterID, ChatID: chatID, Role: tt.requesterRole}}
+			logins := map[uuid.UUID]string{requesterID: "requester"}
+			if tt.withOtherOwner {
+				users = append(users, model.User{ID: otherOwnerID, ChatID: chatID, Role: model.Owner})
+				logins[otherOwnerID] = "other-owner"
+			}
+			service, repo, dispatcher := newChatUserTestService(chat, users, newFakeSSOClient(logins))
+
+			err := service.DeleteChatUser(context.Background(), chatID, requesterID, requesterID)
+
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("error = %v, want %v", err, tt.wantErr)
+				}
+				if repo.deleteCalls != 0 {
+					t.Fatalf("DeleteChatUser was called %d times, want 0", repo.deleteCalls)
+				}
+				if len(dispatcher.events) != 0 {
+					t.Fatalf("published %d events, want 0", len(dispatcher.events))
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !tt.wantDeleted {
+				t.Fatal("test case does not expect deletion")
+			}
+			if repo.deleteCalls != 1 {
+				t.Fatalf("DeleteChatUser was called %d times, want 1", repo.deleteCalls)
+			}
+			if len(dispatcher.events) != 1 {
+				t.Fatalf("published %d events, want 1", len(dispatcher.events))
+			}
+			published := dispatcher.events[0]
+			if published.event.Type != event.DeleteChatUser {
+				t.Fatalf("event type = %v, want %v", published.event.Type, event.DeleteChatUser)
+			}
+			if !containsID(published.userIDs, requesterID) {
+				t.Fatalf("event recipients = %v, want self-removed user", published.userIDs)
+			}
+			payload, ok := published.event.Payload.(event.DeleteUserEvent)
+			if !ok {
+				t.Fatalf("payload type = %T, want event.DeleteUserEvent", published.event.Payload)
+			}
+			if payload.DeletedUserID != requesterID {
+				t.Fatalf("deleted user = %v, want %v", payload.DeletedUserID, requesterID)
+			}
+		})
+	}
+}
+
+func TestDeleteChatUserByRequester(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000100")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000101")
+	targetID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000102")
+
+	tests := []struct {
+		name          string
+		requesterRole model.Role
+		targetRole    model.Role
+		wantErr       error
+		wantDeleted   bool
+	}{
+		{name: "admin removes common", requesterRole: model.Admin, targetRole: model.Common, wantDeleted: true},
+		{name: "owner removes admin", requesterRole: model.Owner, targetRole: model.Admin, wantDeleted: true},
+		{name: "owner removes common", requesterRole: model.Owner, targetRole: model.Common, wantDeleted: true},
+		{name: "admin cannot remove admin", requesterRole: model.Admin, targetRole: model.Admin, wantErr: errs.ErrForbidden},
+		{name: "common cannot remove common", requesterRole: model.Common, targetRole: model.Common, wantErr: errs.ErrForbidden},
+		{name: "admin cannot remove owner", requesterRole: model.Admin, targetRole: model.Owner, wantErr: errs.ErrForbidden},
+		{name: "owner cannot remove owner", requesterRole: model.Owner, targetRole: model.Owner, wantErr: errs.ErrForbidden},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			chat := model.Chat{ID: chatID, IsGroup: true}
+			users := []model.User{
+				{ID: requesterID, ChatID: chatID, Role: tt.requesterRole},
+				{ID: targetID, ChatID: chatID, Role: tt.targetRole},
+			}
+			logins := map[uuid.UUID]string{
+				requesterID: "requester",
+				targetID:    "target",
+			}
+			service, repo, dispatcher := newChatUserTestService(chat, users, newFakeSSOClient(logins))
+
+			err := service.DeleteChatUser(context.Background(), chatID, targetID, requesterID)
+
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("error = %v, want %v", err, tt.wantErr)
+				}
+				if repo.deleteCalls != 0 {
+					t.Fatalf("DeleteChatUser was called %d times, want 0", repo.deleteCalls)
+				}
+				if len(dispatcher.events) != 0 {
+					t.Fatalf("published %d events, want 0", len(dispatcher.events))
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !tt.wantDeleted {
+				t.Fatal("test case does not expect deletion")
+			}
+			if repo.deleteCalls != 1 {
+				t.Fatalf("DeleteChatUser was called %d times, want 1", repo.deleteCalls)
+			}
+			if len(dispatcher.events) != 1 {
+				t.Fatalf("published %d events, want 1", len(dispatcher.events))
+			}
+			published := dispatcher.events[0]
+			if !containsID(published.userIDs, targetID) {
+				t.Fatalf("event recipients = %v, want deleted user", published.userIDs)
+			}
+			payload, ok := published.event.Payload.(event.DeleteUserEvent)
+			if !ok {
+				t.Fatalf("payload type = %T, want event.DeleteUserEvent", published.event.Payload)
+			}
+			if payload.DeletedUserID != targetID {
+				t.Fatalf("deleted user = %v, want %v", payload.DeletedUserID, targetID)
+			}
+		})
+	}
+}
+
+func TestDeleteChatUserMissingChatOrRequester(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000110")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000111")
+	targetID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000112")
+
+	t.Run("missing chat", func(t *testing.T) {
+		service := New(newFakeUserRepository(), newFakeChatRepository(), &fakeDispatcher{}, newFakeSSOClient(nil), nil)
+
+		err := service.DeleteChatUser(context.Background(), chatID, requesterID, requesterID)
+		if !errors.Is(err, errs.ErrChatNotFound) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
+		}
+	})
+
+	t.Run("self-removal of absent user", func(t *testing.T) {
+		chat := model.Chat{ID: chatID, IsGroup: true}
+		service, repo, _ := newChatUserTestService(chat, nil, newFakeSSOClient(nil))
+
+		err := service.DeleteChatUser(context.Background(), chatID, requesterID, requesterID)
+		if !errors.Is(err, errs.ErrChatNotFound) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
+		}
+		if repo.deleteCalls != 0 {
+			t.Fatalf("DeleteChatUser was called %d times, want 0", repo.deleteCalls)
+		}
+	})
+
+	t.Run("non-member requester", func(t *testing.T) {
+		chat := model.Chat{ID: chatID, IsGroup: true}
+		users := []model.User{{ID: targetID, ChatID: chatID, Role: model.Common}}
+		service, repo, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
+
+		err := service.DeleteChatUser(context.Background(), chatID, targetID, requesterID)
+		if !errors.Is(err, errs.ErrChatNotFound) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
+		}
+		if repo.deleteCalls != 0 {
+			t.Fatalf("DeleteChatUser was called %d times, want 0", repo.deleteCalls)
+		}
+	})
+
+	t.Run("absent target", func(t *testing.T) {
+		chat := model.Chat{ID: chatID, IsGroup: true}
+		users := []model.User{{ID: requesterID, ChatID: chatID, Role: model.Admin}}
+		service, repo, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
+
+		err := service.DeleteChatUser(context.Background(), chatID, targetID, requesterID)
+		if !errors.Is(err, errs.ErrUserNotFound) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrUserNotFound)
+		}
+		if repo.deleteCalls != 0 {
+			t.Fatalf("DeleteChatUser was called %d times, want 0", repo.deleteCalls)
+		}
+	})
+}
+
+func TestDeleteChatUserMapsRepositoryLastOwnerGuard(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000120")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000121")
+	otherOwnerID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000122")
+
+	chat := model.Chat{ID: chatID, IsGroup: true}
+	users := []model.User{
+		{ID: requesterID, ChatID: chatID, Role: model.Owner},
+		{ID: otherOwnerID, ChatID: chatID, Role: model.Owner},
+	}
+	logins := map[uuid.UUID]string{
+		requesterID:  "requester",
+		otherOwnerID: "other-owner",
+	}
+	service, repo, dispatcher := newChatUserTestService(chat, users, newFakeSSOClient(logins))
+	repo.deleteUserErr = repository.ErrLastOwner
+
+	err := service.DeleteChatUser(context.Background(), chatID, requesterID, requesterID)
+	if !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("error = %v, want %v", err, errs.ErrConflict)
+	}
+	if len(dispatcher.events) != 0 {
+		t.Fatalf("published %d events, want 0", len(dispatcher.events))
+	}
 }
 
 func TestAddChatUsersPublishesOneEventPerAddedUser(t *testing.T) {
@@ -728,7 +989,7 @@ func TestAddChatUsersPublishesOneEventPerAddedUser(t *testing.T) {
 		firstNewID:  "new1",
 		secondNewID: "new2",
 	})
-	service, repo, dispatcher := newAddChatUsersService(chat, users, sso)
+	service, repo, dispatcher := newChatUserTestService(chat, users, sso)
 
 	err := service.AddChatUsers(context.Background(), chatID, []string{"new1", "new2"}, requesterID)
 	if err != nil {

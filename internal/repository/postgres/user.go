@@ -193,14 +193,83 @@ func (r *UserRepository) AddChatUsers(ctx context.Context, chatID uuid.UUID, use
 }
 
 func (r *UserRepository) DeleteChatUser(ctx context.Context, chatID uuid.UUID, userID uuid.UUID) error {
-	const query = `
-		DELETE FROM users
-		WHERE id = $1 AND chat_id = $2
-	`
+	const (
+		chatQuery = `
+			SELECT is_group
+			FROM chats
+			WHERE id = $1
+			FOR UPDATE
+		`
+		userQuery = `
+			SELECT role
+			FROM users
+			WHERE id = $1 AND chat_id = $2
+		`
+		ownersQuery = `
+			SELECT COUNT(*)
+			FROM users
+			WHERE chat_id = $1 AND role = $2
+		`
+		deleteQuery = `
+			DELETE FROM users
+			WHERE id = $1 AND chat_id = $2
+		`
+	)
 
 	slog.DebugContext(ctx, "deleting chat user in DB", "chatID", chatID, "userID", userID)
 
-	if _, err := r.db.ExecContext(ctx, query, userID, chatID); err != nil {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	var isGroup bool
+	err = tx.QueryRowContext(ctx, chatQuery, chatID).Scan(&isGroup)
+	if err == sql.ErrNoRows {
+		return repository.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+	}
+
+	var role model.Role
+	err = tx.QueryRowContext(ctx, userQuery, userID, chatID).Scan(&role)
+	if err == sql.ErrNoRows {
+		return repository.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+	}
+
+	// Locking the chat row above serializes concurrent leaves, so the group
+	// cannot lose its last owner even if several owners leave at the same time.
+	if isGroup && role == model.Owner {
+		var owners int
+		if err := tx.QueryRowContext(ctx, ownersQuery, chatID, model.Owner).Scan(&owners); err != nil {
+			return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+		}
+		if owners <= 1 {
+			return repository.ErrLastOwner
+		}
+	}
+
+	res, err := tx.ExecContext(ctx, deleteQuery, userID, chatID)
+	if err != nil {
+		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+	}
+
+	rowsAffected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+	}
+	if rowsAffected == 0 {
+		return repository.ErrNotFound
+	}
+
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 
