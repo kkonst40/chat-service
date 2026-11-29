@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -14,22 +15,24 @@ import (
 )
 
 func main() {
-	slog.SetDefault(slog.Default())
-
 	cfg, err := config.Load()
 	if err != nil {
-		slog.Error("Config loading", "error", err.Error())
-		slog.Info("Server exiting")
+		fmt.Fprintf(os.Stderr, "config loading failed: %v\n", err)
 		os.Exit(1)
 	}
 
-	log := logger.New(cfg.Env)
+	log, err := logger.New(cfg.Env, os.Stdout)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "logger initialization failed: %v\n", err)
+		os.Exit(1)
+	}
 	slog.SetDefault(log)
+
+	slog.Info("application_starting", "listen_addr", ":"+cfg.Port)
 
 	application, err := app.New(cfg)
 	if err != nil {
-		slog.Error("Application creating", "error", err.Error())
-		slog.Info("Server exiting")
+		slog.Error("application_create_failed", "error", err)
 		os.Exit(1)
 	}
 
@@ -37,18 +40,20 @@ func main() {
 	defer cancel()
 
 	go func() {
-		err = application.Run(appCtx)
-		if err != nil {
-			slog.Error("Application running", "error", err.Error())
-			slog.Info("Server exiting")
+		if err := application.Run(appCtx); err != nil {
+			slog.Error("application_run_failed", "error", err)
 			os.Exit(1)
 		}
 	}()
 
 	<-appCtx.Done()
 
+	slog.Info("application_shutdown_started")
+
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	application.Shutdown(shutdownCtx)
+
+	slog.Info("application_shutdown_finished")
 }
