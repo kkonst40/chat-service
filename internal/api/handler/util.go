@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -36,7 +37,7 @@ func WriteError(ctx context.Context, w http.ResponseWriter, err error) {
 			"http_error",
 			"status", statusCode,
 			"error_kind", kind,
-			"error", err,
+			"error_type", fmt.Sprintf("%T", err),
 		)
 	}
 

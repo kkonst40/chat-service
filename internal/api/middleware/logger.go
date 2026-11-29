@@ -72,11 +72,17 @@ func writeAccessLog(
 		attrs = append(attrs, slog.String("user_id", userID))
 	}
 
-	if errorKind, err := info.Error(); errorKind != "" {
+	errorKind, err := info.Error()
+	if errorKind != "" {
 		attrs = append(attrs, slog.String("error_kind", errorKind))
-		if status >= http.StatusInternalServerError && err != nil {
-			attrs = append(attrs, slog.Any("error", err))
+	}
+
+	if status >= http.StatusInternalServerError {
+		errorType := "unknown"
+		if err != nil {
+			errorType = fmt.Sprintf("%T", err)
 		}
+		attrs = append(attrs, slog.String("error_type", errorType))
 	}
 
 	if clientIP, limit, ok := info.RateLimit(); ok {

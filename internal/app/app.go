@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -193,9 +194,36 @@ func sanitizeConnectionError(err error, secret string) error {
 	}
 
 	message := err.Error()
-	if secret != "" {
-		message = strings.ReplaceAll(message, secret, "[REDACTED]")
+	for _, secretVariant := range secretVariants(secret) {
+		message = strings.ReplaceAll(message, secretVariant, "[REDACTED]")
 	}
 
 	return errors.New(message)
+}
+
+func secretVariants(secret string) []string {
+	if secret == "" {
+		return nil
+	}
+
+	variants := []string{
+		secret,
+		url.QueryEscape(secret),
+		url.PathEscape(secret),
+	}
+
+	unique := make([]string, 0, len(variants))
+	seen := make(map[string]struct{}, len(variants))
+	for _, variant := range variants {
+		if variant == "" {
+			continue
+		}
+		if _, ok := seen[variant]; ok {
+			continue
+		}
+		seen[variant] = struct{}{}
+		unique = append(unique, variant)
+	}
+
+	return unique
 }
