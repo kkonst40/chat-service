@@ -45,6 +45,10 @@ func New(cfg *config.Config) *IPRateLimiter {
 	return limiter
 }
 
+func (l *IPRateLimiter) Limit() float64 {
+	return float64(l.limit)
+}
+
 func (l *IPRateLimiter) GetLimiter(ip string) *rate.Limiter {
 	shard := l.getShard(ip)
 

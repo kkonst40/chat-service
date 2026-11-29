@@ -2,11 +2,11 @@ package middleware
 
 import (
 	"fmt"
-	"log/slog"
 	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/api/handler"
+	"github.com/kkonst40/chat-service/internal/api/requestinfo"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/service/auth"
 )
@@ -28,7 +28,9 @@ func Auth(validator *auth.TokenValidator, cookieName string) Middleware {
 				return
 			}
 
-			slog.DebugContext(ctx, "", "userID", userID)
+			if info := requestinfo.FromContext(ctx); info != nil {
+				info.SetUserID(userID)
+			}
 
 			ctx = auth.ContextWithUserID(ctx, userID)
 
