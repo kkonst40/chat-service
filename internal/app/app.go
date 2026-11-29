@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -133,11 +135,11 @@ func (a *App) Run(ctx context.Context) error {
 
 func (a *App) Shutdown(ctx context.Context) {
 	if err := a.server.Shutdown(ctx); err != nil {
-		slog.Error("Server forced to shutdown", "error", err.Error())
+		slog.Error("server_shutdown_failed", "error", err)
 	}
 
 	if err := a.db.Close(); err != nil {
-		slog.Error("DB close error", "error", err.Error())
+		slog.Error("database_close_failed", "error", err)
 	}
 }
 
@@ -147,7 +149,7 @@ func SetupDB(user, pwd, host, port, dbName string) (*sql.DB, error) {
 
 	db, err := sql.Open("pgx", dbUrl)
 	if err != nil {
-		return nil, fmt.Errorf("error creating db object: %w", err)
+		return nil, fmt.Errorf("create database client: %w", sanitizeConnectionError(err, pwd))
 	}
 
 	db.SetMaxOpenConns(25)
@@ -155,7 +157,13 @@ func SetupDB(user, pwd, host, port, dbName string) (*sql.DB, error) {
 	db.SetConnMaxLifetime(5 * time.Minute)
 
 	if err := db.Ping(); err != nil {
-		return nil, fmt.Errorf("failed to connect to the database: %w", err)
+		return nil, fmt.Errorf(
+			"connect to database %s:%s/%s: %w",
+			host,
+			port,
+			dbName,
+			sanitizeConnectionError(err, pwd),
+		)
 	}
 
 	return db, nil
@@ -168,8 +176,26 @@ func SetupRedis(host, port, password string, db int) (*redis.Client, error) {
 		DB:       db,
 	})
 	if err := client.Ping(context.Background()).Err(); err != nil {
-		return nil, fmt.Errorf("failed to connect to the Redis: %w", err)
+		return nil, fmt.Errorf(
+			"connect to redis %s:%s: %w",
+			host,
+			port,
+			sanitizeConnectionError(err, password),
+		)
 	}
 
 	return client, nil
+}
+
+func sanitizeConnectionError(err error, secret string) error {
+	if err == nil {
+		return nil
+	}
+
+	message := err.Error()
+	if secret != "" {
+		message = strings.ReplaceAll(message, secret, "[REDACTED]")
+	}
+
+	return errors.New(message)
 }
