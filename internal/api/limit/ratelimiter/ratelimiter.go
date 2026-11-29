@@ -25,6 +25,8 @@ type IPRateLimiter struct {
 	shards   []*shard
 	limit    rate.Limit
 	maxBurst int
+	stop     chan struct{}
+	stopOnce sync.Once
 }
 
 func New(cfg *config.Config) *IPRateLimiter {
@@ -32,6 +34,7 @@ func New(cfg *config.Config) *IPRateLimiter {
 		shards:   make([]*shard, shardCount),
 		limit:    rate.Limit(cfg.RateLimiter.Limit),
 		maxBurst: cfg.RateLimiter.MaxBurst,
+		stop:     make(chan struct{}),
 	}
 
 	cleanupInterval := time.Duration(cfg.RateLimiter.CleanupIntervalSeconds) * time.Second
@@ -49,8 +52,17 @@ func (l *IPRateLimiter) Limit() float64 {
 	return float64(l.limit)
 }
 
+func (l *IPRateLimiter) Stop() {
+	l.stopOnce.Do(func() {
+		close(l.stop)
+	})
+}
+
 func (l *IPRateLimiter) GetLimiter(ip string) *rate.Limiter {
 	shard := l.getShard(ip)
+
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
 
 	v, exists := shard.ips[ip]
 	if !exists {
@@ -66,14 +78,21 @@ func (l *IPRateLimiter) GetLimiter(ip string) *rate.Limiter {
 func (l *IPRateLimiter) cleanupVisitors(shardIndex int, d, ipIdleLifetime time.Duration) {
 	shard := l.shards[shardIndex]
 	ticker := time.NewTicker(d)
-	for range ticker.C {
-		shard.mu.Lock()
-		for ip, v := range shard.ips {
-			if time.Since(v.lastSeen) > ipIdleLifetime {
-				delete(shard.ips, ip)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-l.stop:
+			return
+		case <-ticker.C:
+			shard.mu.Lock()
+			for ip, v := range shard.ips {
+				if time.Since(v.lastSeen) > ipIdleLifetime {
+					delete(shard.ips, ip)
+				}
 			}
+			shard.mu.Unlock()
 		}
-		shard.mu.Unlock()
 	}
 }
 
