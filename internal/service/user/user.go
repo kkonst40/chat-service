@@ -237,33 +237,51 @@ func (s *Service) DeleteChatUser(ctx context.Context, chatID uuid.UUID, userID u
 func (s *Service) UpdateUserRole(ctx context.Context, chatID, userID uuid.UUID, newRole model.Role, requesterID uuid.UUID) error {
 	slog.DebugContext(ctx, "userService.UpdateUserRole", "chatID", chatID, "chatUserID", userID, "role", newRole)
 
+	if _, ok := model.UserPriority[newRole]; !ok {
+		return fmt.Errorf("%w: role name", errs.ErrInvalidRequest)
+	}
+
+	requester, err := s.userRepository.GetChatUser(ctx, chatID, requesterID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			// Do not reveal whether the chat exists to a non-member.
+			return fmt.Errorf(
+				"%w: user %v is not in chat %v",
+				errs.ErrChatNotFound,
+				requesterID,
+				chatID,
+			)
+		}
+		return fmt.Errorf("get requester %v to perform role update: %w", requesterID, err)
+	}
+
+	if userID == requesterID {
+		return fmt.Errorf("%w: cannot change own role", errs.ErrForbidden)
+	}
+
 	user, err := s.userRepository.GetChatUser(ctx, chatID, userID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return fmt.Errorf("%w: user ID %v, chat ID %v", errs.ErrUserNotFound, userID, chatID)
 		}
-		return fmt.Errorf("get requester %v to perform role update: %w", requesterID, err)
+		return fmt.Errorf("get user %v to update: %w", userID, err)
 	}
 
-	requester, err := s.userRepository.GetChatUser(ctx, chatID, requesterID)
-	if err != nil {
-		if errors.Is(err, errs.ErrUserNotFound) {
-			return fmt.Errorf(
-				"%w: user %v is not in chat %v",
-				errs.ErrForbidden,
-				requesterID,
-				chatID,
-			)
-		}
-		return fmt.Errorf("get user %v to update:%w", userID, err)
-	}
-
-	if !(model.UserPriority[requester.Role] > model.UserPriority[user.Role]) {
+	if model.UserPriority[requester.Role] <= model.UserPriority[user.Role] {
 		return fmt.Errorf(
 			"%w: user %v has no permission to update user %v role",
 			errs.ErrForbidden,
 			requesterID,
 			userID,
+		)
+	}
+
+	if model.UserPriority[newRole] > model.UserPriority[requester.Role] {
+		return fmt.Errorf(
+			"%w: user %v cannot grant role %v",
+			errs.ErrForbidden,
+			requesterID,
+			newRole,
 		)
 	}
 
