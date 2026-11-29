@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kkonst40/chat-service/internal/api"
 	"github.com/kkonst40/chat-service/internal/api/handler"
 	chathandler "github.com/kkonst40/chat-service/internal/api/handler/chat"
@@ -40,7 +39,7 @@ import (
 type App struct {
 	server        *http.Server
 	eventConsumer *eventbus.Consumer
-	db            *sql.DB
+	db            *pgxpool.Pool
 }
 
 func New(cfg *config.Config) (*App, error) {
@@ -139,25 +138,29 @@ func (a *App) Shutdown(ctx context.Context) {
 		slog.Error("server_shutdown_failed", "error", err)
 	}
 
-	if err := a.db.Close(); err != nil {
-		slog.Error("database_close_failed", "error", err)
-	}
+	a.db.Close()
 }
 
-func SetupDB(user, pwd, host, port, dbName string) (*sql.DB, error) {
+func SetupDB(user, pwd, host, port, dbName string) (*pgxpool.Pool, error) {
 	dbUrl := fmt.Sprintf("postgres://%s:%s@%s:%s/%s",
 		user, pwd, host, port, dbName)
 
-	db, err := sql.Open("pgx", dbUrl)
+	poolCfg, err := pgxpool.ParseConfig(dbUrl)
+	if err != nil {
+		return nil, fmt.Errorf("parse database config: %w", sanitizeConnectionError(err, pwd))
+	}
+
+	poolCfg.MaxConns = 25
+	poolCfg.MinConns = 5
+	poolCfg.MaxConnLifetime = 5 * time.Minute
+
+	pool, err := pgxpool.NewWithConfig(context.Background(), poolCfg)
 	if err != nil {
 		return nil, fmt.Errorf("create database client: %w", sanitizeConnectionError(err, pwd))
 	}
 
-	db.SetMaxOpenConns(25)
-	db.SetMaxIdleConns(5)
-	db.SetConnMaxLifetime(5 * time.Minute)
-
-	if err := db.Ping(); err != nil {
+	if err := pool.Ping(context.Background()); err != nil {
+		pool.Close()
 		return nil, fmt.Errorf(
 			"connect to database %s:%s/%s: %w",
 			host,
@@ -167,7 +170,7 @@ func SetupDB(user, pwd, host, port, dbName string) (*sql.DB, error) {
 		)
 	}
 
-	return db, nil
+	return pool, nil
 }
 
 func SetupRedis(host, port, password string, db int) (*redis.Client, error) {
