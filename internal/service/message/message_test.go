@@ -138,10 +138,15 @@ type publishedEvent struct {
 }
 
 type fakeDispatcher struct {
-	events []publishedEvent
+	events         []publishedEvent
+	panicOnPublish bool
 }
 
 func (d *fakeDispatcher) Publish(e event.Event, userIDs ...uuid.UUID) {
+	if d.panicOnPublish {
+		panic("publish panic")
+	}
+
 	d.events = append(d.events, publishedEvent{event: e, userIDs: append([]uuid.UUID(nil), userIDs...)})
 }
 
@@ -251,6 +256,45 @@ func TestMessageModerationDeletionEmitsAuditEvent(t *testing.T) {
 			t.Fatalf("got %d audit entries, want 0", len(entries))
 		}
 	})
+}
+
+func TestMessageAuditIsWrittenBeforeDispatcherPanic(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000625")
+	msgID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000626")
+	authorID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000627")
+	moderatorID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000628")
+
+	buf := captureMessageAuditLogger(t)
+
+	repo := newFakeMessageRepository(model.Message{
+		ID:     msgID,
+		UserID: authorID,
+		ChatID: chatID,
+		Text:   "private message",
+	})
+	userService := newFakeUserService()
+	userService.addUser(model.User{ID: authorID, ChatID: chatID, Role: model.Common})
+	userService.addUser(model.User{ID: moderatorID, ChatID: chatID, Role: model.Admin})
+	dispatcher := &fakeDispatcher{panicOnPublish: true}
+	service := New(repo, &fakeChatService{exists: true}, userService, dispatcher, 4096)
+
+	func() {
+		defer func() {
+			if recovered := recover(); recovered == nil {
+				t.Fatal("expected dispatcher panic")
+			}
+		}()
+
+		_ = service.DeleteMessage(context.Background(), msgID, moderatorID)
+	}()
+
+	entries := messageAuditEntries(t, buf)
+	if len(entries) != 1 {
+		t.Fatalf("got %d audit entries, want 1", len(entries))
+	}
+	if entries[0]["action"] != "chat.message.deleted" {
+		t.Fatalf("action = %v, want chat.message.deleted", entries[0]["action"])
+	}
 }
 
 func TestGetChatMessagesAccess(t *testing.T) {

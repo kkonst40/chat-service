@@ -146,10 +146,15 @@ type publishedEvent struct {
 }
 
 type fakeDispatcher struct {
-	events []publishedEvent
+	events         []publishedEvent
+	panicOnPublish bool
 }
 
 func (d *fakeDispatcher) Publish(e event.Event, userIDs ...uuid.UUID) {
+	if d.panicOnPublish {
+		panic("publish panic")
+	}
+
 	d.events = append(d.events, publishedEvent{event: e, userIDs: append([]uuid.UUID(nil), userIDs...)})
 }
 
@@ -285,6 +290,40 @@ func TestChatMutationsEmitAuditEvents(t *testing.T) {
 			t.Fatal("audit log contains chat name")
 		}
 	})
+}
+
+func TestChatAuditIsWrittenBeforeDispatcherPanic(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000604")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000605")
+
+	buf := captureAuditLogger(t)
+
+	repo := newFakeChatRepository(model.Chat{ID: chatID, IsGroup: true})
+	userService := newFakeUserService()
+	userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Admin})
+	dispatcher := &fakeDispatcher{panicOnPublish: true}
+	service := New(repo, userService, dispatcher)
+
+	func() {
+		defer func() {
+			if recovered := recover(); recovered == nil {
+				t.Fatal("expected dispatcher panic")
+			}
+		}()
+
+		_ = service.UpdateChatName(context.Background(), chatID, "secret chat name", requesterID)
+	}()
+
+	entries := auditEntries(t, buf)
+	if len(entries) != 1 {
+		t.Fatalf("got %d audit entries, want 1", len(entries))
+	}
+	if entries[0]["action"] != "chat.renamed" {
+		t.Fatalf("action = %v, want chat.renamed", entries[0]["action"])
+	}
+	if strings.Contains(buf.String(), "secret chat name") {
+		t.Fatal("audit log contains chat name")
+	}
 }
 
 func TestUpdateChatNameAccess(t *testing.T) {

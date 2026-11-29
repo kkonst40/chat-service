@@ -226,10 +226,15 @@ type publishedEvent struct {
 }
 
 type fakeDispatcher struct {
-	events []publishedEvent
+	events         []publishedEvent
+	panicOnPublish bool
 }
 
 func (d *fakeDispatcher) Publish(e event.Event, userIDs ...uuid.UUID) {
+	if d.panicOnPublish {
+		panic("publish panic")
+	}
+
 	d.events = append(d.events, publishedEvent{event: e, userIDs: append([]uuid.UUID(nil), userIDs...)})
 }
 
@@ -558,6 +563,65 @@ func TestUserMutationsEmitAuditEvents(t *testing.T) {
 		if strings.Contains(output, pii) {
 			t.Fatalf("audit log contains login %q", pii)
 		}
+	}
+}
+
+func TestDeniedRoleChangeDoesNotEmitAudit(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000615")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000616")
+	targetID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000617")
+
+	buf := captureUserAuditLogger(t)
+
+	chat := model.Chat{ID: chatID, IsGroup: true}
+	users := []model.User{
+		{ID: requesterID, ChatID: chatID, Role: model.Admin},
+		{ID: targetID, ChatID: chatID, Role: model.Common},
+	}
+	service, _, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
+
+	err := service.UpdateUserRole(context.Background(), chatID, targetID, model.Owner, requesterID)
+	if !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("error = %v, want %v", err, errs.ErrForbidden)
+	}
+	if entries := userAuditEntries(t, buf); len(entries) != 0 {
+		t.Fatalf("got %d audit entries for denied mutation, want 0", len(entries))
+	}
+}
+
+func TestUserAuditIsWrittenBeforeDispatcherPanic(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000618")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000619")
+	newUserID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000620")
+
+	buf := captureUserAuditLogger(t)
+
+	chat := model.Chat{ID: chatID, IsGroup: true}
+	users := []model.User{{ID: requesterID, ChatID: chatID, Role: model.Admin}}
+	sso := newFakeSSOClient(map[uuid.UUID]string{
+		requesterID: "requester-login",
+		newUserID:   "newbie-login",
+	})
+	repo := newFakeUserRepository(users...)
+	dispatcher := &fakeDispatcher{panicOnPublish: true}
+	service := New(repo, newFakeChatRepository(chat), dispatcher, sso, nil)
+
+	func() {
+		defer func() {
+			if recovered := recover(); recovered == nil {
+				t.Fatal("expected dispatcher panic")
+			}
+		}()
+
+		_ = service.AddChatUsers(context.Background(), chatID, []string{"newbie-login"}, requesterID)
+	}()
+
+	entries := userAuditEntries(t, buf)
+	if len(entries) != 1 {
+		t.Fatalf("got %d audit entries, want 1", len(entries))
+	}
+	if entries[0]["action"] != "chat.user.added" {
+		t.Fatalf("action = %v, want chat.user.added", entries[0]["action"])
 	}
 }
 

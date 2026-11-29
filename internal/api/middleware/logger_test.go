@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -203,8 +204,13 @@ func TestLoggerAccessLogLevelsAndFields(t *testing.T) {
 			if tt.wantKind != "" && entry["error_kind"] != tt.wantKind {
 				t.Fatalf("error_kind = %v, want %s", entry["error_kind"], tt.wantKind)
 			}
-			if tt.wantLevel == "ERROR" && entry["error"] == nil {
-				t.Fatal("error attribute is missing for 5xx")
+			if tt.wantLevel == "ERROR" {
+				if entry["error"] != nil {
+					t.Fatalf("raw error attribute is present: %v", entry["error"])
+				}
+				if errorType, ok := entry["error_type"].(string); !ok || errorType == "" {
+					t.Fatal("error_type is missing for 5xx")
+				}
 			}
 		})
 	}
@@ -262,6 +268,40 @@ func TestAuthAddsUserIDToAccessLogWithoutSeparateLog(t *testing.T) {
 	}
 	if entries[0]["user_id"] != userID.String() {
 		t.Fatalf("user_id = %v, want %s", entries[0]["user_id"], userID)
+	}
+}
+
+func TestLogger5xxDoesNotLogRawError(t *testing.T) {
+	buf := captureDefaultLogger(t)
+
+	handler := Logger(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		apihandler.WriteError(
+			r.Context(),
+			w,
+			fmt.Errorf("%w: login=alice chat_name=secret-chat text=private-message", errs.ErrInternal),
+		)
+	}))
+
+	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	entries := accessLogEntries(t, buf)
+	if len(entries) != 1 {
+		t.Fatalf("got %d access log entries, want 1", len(entries))
+	}
+	if entries[0]["error"] != nil {
+		t.Fatalf("raw error attribute is present: %v", entries[0]["error"])
+	}
+	if errorType, ok := entries[0]["error_type"].(string); !ok || errorType == "" {
+		t.Fatal("error_type is missing")
+	}
+
+	output := buf.String()
+	for _, pii := range []string{"alice", "secret-chat", "private-message", "login="} {
+		if strings.Contains(output, pii) {
+			t.Fatalf("access log contains PII %q: %s", pii, output)
+		}
 	}
 }
 
