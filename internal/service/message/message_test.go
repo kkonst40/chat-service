@@ -1,8 +1,12 @@
 package message
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -10,6 +14,7 @@ import (
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
 	"github.com/kkonst40/chat-service/internal/repository"
+	"github.com/kkonst40/chat-service/internal/service/logger"
 )
 
 type fakeMessageRepository struct {
@@ -138,6 +143,114 @@ type fakeDispatcher struct {
 
 func (d *fakeDispatcher) Publish(e event.Event, userIDs ...uuid.UUID) {
 	d.events = append(d.events, publishedEvent{event: e, userIDs: append([]uuid.UUID(nil), userIDs...)})
+}
+
+func captureMessageAuditLogger(t *testing.T) *bytes.Buffer {
+	t.Helper()
+
+	var buf bytes.Buffer
+	log, err := logger.New("prod", &buf)
+	if err != nil {
+		t.Fatalf("logger.New: %v", err)
+	}
+
+	previous := slog.Default()
+	slog.SetDefault(log)
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+	})
+
+	return &buf
+}
+
+func messageAuditEntries(t *testing.T, buf *bytes.Buffer) []map[string]any {
+	t.Helper()
+
+	result := make([]map[string]any, 0)
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("log line is not valid JSON: %v (%q)", err, line)
+		}
+		if entry["audit"] == true {
+			result = append(result, entry)
+		}
+	}
+
+	return result
+}
+
+func TestMessageModerationDeletionEmitsAuditEvent(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000620")
+	msgID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000621")
+	authorID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000622")
+	moderatorID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000623")
+	requestID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000624")
+
+	t.Run("moderator deletion", func(t *testing.T) {
+		buf := captureMessageAuditLogger(t)
+		repo := newFakeMessageRepository(model.Message{
+			ID:     msgID,
+			UserID: authorID,
+			ChatID: chatID,
+			Text:   "hello private text",
+		})
+		userService := newFakeUserService()
+		userService.addUser(model.User{ID: authorID, ChatID: chatID, Role: model.Common})
+		userService.addUser(model.User{ID: moderatorID, ChatID: chatID, Role: model.Admin})
+		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+
+		ctx := logger.ContextWithRequestID(context.Background(), requestID)
+		if err := service.DeleteMessage(ctx, msgID, moderatorID); err != nil {
+			t.Fatalf("DeleteMessage: %v", err)
+		}
+
+		entries := messageAuditEntries(t, buf)
+		if len(entries) != 1 {
+			t.Fatalf("got %d audit entries, want 1", len(entries))
+		}
+		entry := entries[0]
+		if entry["action"] != "chat.message.deleted" {
+			t.Fatalf("action = %v, want chat.message.deleted", entry["action"])
+		}
+		if entry["actor_id"] != moderatorID.String() {
+			t.Fatalf("actor_id = %v, want %s", entry["actor_id"], moderatorID)
+		}
+		if entry["message_id"] != msgID.String() {
+			t.Fatalf("message_id = %v, want %s", entry["message_id"], msgID)
+		}
+		if entry["request_id"] != requestID.String() {
+			t.Fatalf("request_id = %v, want %s", entry["request_id"], requestID)
+		}
+		if strings.Contains(buf.String(), "hello private text") {
+			t.Fatal("audit log contains message text")
+		}
+	})
+
+	t.Run("author deletion is not audited", func(t *testing.T) {
+		buf := captureMessageAuditLogger(t)
+		repo := newFakeMessageRepository(model.Message{
+			ID:     msgID,
+			UserID: authorID,
+			ChatID: chatID,
+			Text:   "hello private text",
+		})
+		userService := newFakeUserService()
+		userService.addUser(model.User{ID: authorID, ChatID: chatID, Role: model.Common})
+		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+
+		if err := service.DeleteMessage(context.Background(), msgID, authorID); err != nil {
+			t.Fatalf("DeleteMessage: %v", err)
+		}
+
+		if entries := messageAuditEntries(t, buf); len(entries) != 0 {
+			t.Fatalf("got %d audit entries, want 0", len(entries))
+		}
+	})
 }
 
 func TestGetChatMessagesAccess(t *testing.T) {

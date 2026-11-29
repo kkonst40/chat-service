@@ -1,8 +1,12 @@
 package chat
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -10,6 +14,7 @@ import (
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
 	"github.com/kkonst40/chat-service/internal/repository"
+	"github.com/kkonst40/chat-service/internal/service/logger"
 )
 
 type fakeChatRepository struct {
@@ -76,14 +81,16 @@ func (r *fakeChatRepository) ChatExists(_ context.Context, chatID uuid.UUID) (bo
 }
 
 type fakeUserService struct {
-	users  map[uuid.UUID]map[uuid.UUID]model.User
-	logins map[uuid.UUID]string
+	users   map[uuid.UUID]map[uuid.UUID]model.User
+	logins  map[uuid.UUID]string
+	userIDs map[string]uuid.UUID
 }
 
 func newFakeUserService() *fakeUserService {
 	return &fakeUserService{
-		users:  make(map[uuid.UUID]map[uuid.UUID]model.User),
-		logins: make(map[uuid.UUID]string),
+		users:   make(map[uuid.UUID]map[uuid.UUID]model.User),
+		logins:  make(map[uuid.UUID]string),
+		userIDs: make(map[string]uuid.UUID),
 	}
 }
 
@@ -118,7 +125,7 @@ func (s *fakeUserService) GetChatUserIDs(_ context.Context, chatID uuid.UUID) ([
 }
 
 func (s *fakeUserService) GetUserIDs(context.Context, []string) (map[string]uuid.UUID, error) {
-	return map[string]uuid.UUID{}, nil
+	return s.userIDs, nil
 }
 
 func (s *fakeUserService) GetUserLogins(context.Context, []uuid.UUID) (map[uuid.UUID]string, error) {
@@ -144,6 +151,140 @@ type fakeDispatcher struct {
 
 func (d *fakeDispatcher) Publish(e event.Event, userIDs ...uuid.UUID) {
 	d.events = append(d.events, publishedEvent{event: e, userIDs: append([]uuid.UUID(nil), userIDs...)})
+}
+
+func captureAuditLogger(t *testing.T) *bytes.Buffer {
+	t.Helper()
+
+	var buf bytes.Buffer
+	log, err := logger.New("prod", &buf)
+	if err != nil {
+		t.Fatalf("logger.New: %v", err)
+	}
+
+	previous := slog.Default()
+	slog.SetDefault(log)
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+	})
+
+	return &buf
+}
+
+func auditEntries(t *testing.T, buf *bytes.Buffer) []map[string]any {
+	t.Helper()
+
+	result := make([]map[string]any, 0)
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("log line is not valid JSON: %v (%q)", err, line)
+		}
+		if entry["audit"] == true {
+			result = append(result, entry)
+		}
+	}
+
+	return result
+}
+
+func TestChatMutationsEmitAuditEvents(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000600")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000601")
+	memberID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000602")
+	requestID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000603")
+
+	t.Run("create group chat", func(t *testing.T) {
+		buf := captureAuditLogger(t)
+		repo := newFakeChatRepository()
+		userService := newFakeUserService()
+		userService.userIDs["alice"] = memberID
+		service := New(repo, userService, &fakeDispatcher{})
+
+		ctx := logger.ContextWithRequestID(context.Background(), requestID)
+		_, err := service.CreateGroupChat(ctx, "secret group name", []string{"alice"}, requesterID)
+		if err != nil {
+			t.Fatalf("CreateGroupChat: %v", err)
+		}
+
+		entries := auditEntries(t, buf)
+		if len(entries) != 1 {
+			t.Fatalf("got %d audit entries, want 1", len(entries))
+		}
+		entry := entries[0]
+		if entry["action"] != "chat.created" {
+			t.Fatalf("action = %v, want chat.created", entry["action"])
+		}
+		if entry["actor_id"] != requesterID.String() {
+			t.Fatalf("actor_id = %v, want %s", entry["actor_id"], requesterID)
+		}
+		if entry["request_id"] != requestID.String() {
+			t.Fatalf("request_id = %v, want %s", entry["request_id"], requestID)
+		}
+		if strings.Contains(buf.String(), "secret group name") || strings.Contains(buf.String(), "alice") {
+			t.Fatal("audit log contains PII")
+		}
+	})
+
+	t.Run("create personal chat", func(t *testing.T) {
+		buf := captureAuditLogger(t)
+		repo := newFakeChatRepository()
+		userService := newFakeUserService()
+		userService.userIDs["alice"] = memberID
+		service := New(repo, userService, &fakeDispatcher{})
+
+		_, err := service.CreatePersonalChat(context.Background(), requesterID, "alice")
+		if err != nil {
+			t.Fatalf("CreatePersonalChat: %v", err)
+		}
+
+		entries := auditEntries(t, buf)
+		if len(entries) != 1 {
+			t.Fatalf("got %d audit entries, want 1", len(entries))
+		}
+		if entries[0]["action"] != "chat.created" {
+			t.Fatalf("action = %v, want chat.created", entries[0]["action"])
+		}
+		if entries[0]["target_id"] != memberID.String() {
+			t.Fatalf("target_id = %v, want %s", entries[0]["target_id"], memberID)
+		}
+		if strings.Contains(buf.String(), "alice") {
+			t.Fatal("audit log contains login")
+		}
+	})
+
+	t.Run("rename and delete chat", func(t *testing.T) {
+		buf := captureAuditLogger(t)
+		repo := newFakeChatRepository(model.Chat{ID: chatID, IsGroup: true})
+		userService := newFakeUserService()
+		userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Owner})
+		service := New(repo, userService, &fakeDispatcher{})
+
+		if err := service.UpdateChatName(context.Background(), chatID, "new secret name", requesterID); err != nil {
+			t.Fatalf("UpdateChatName: %v", err)
+		}
+		if err := service.DeleteChat(context.Background(), chatID, requesterID); err != nil {
+			t.Fatalf("DeleteChat: %v", err)
+		}
+
+		entries := auditEntries(t, buf)
+		if len(entries) != 2 {
+			t.Fatalf("got %d audit entries, want 2", len(entries))
+		}
+		if entries[0]["action"] != "chat.renamed" {
+			t.Fatalf("first action = %v, want chat.renamed", entries[0]["action"])
+		}
+		if entries[1]["action"] != "chat.deleted" {
+			t.Fatalf("second action = %v, want chat.deleted", entries[1]["action"])
+		}
+		if strings.Contains(buf.String(), "new secret name") {
+			t.Fatal("audit log contains chat name")
+		}
+	})
 }
 
 func TestUpdateChatNameAccess(t *testing.T) {

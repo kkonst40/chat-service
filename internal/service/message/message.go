@@ -12,6 +12,7 @@ import (
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
 	"github.com/kkonst40/chat-service/internal/repository"
+	"github.com/kkonst40/chat-service/internal/service/audit"
 )
 
 type Service struct {
@@ -268,6 +269,14 @@ func (s *Service) DeleteMessage(ctx context.Context, msgID uuid.UUID, requesterI
 			MsgID: msgID,
 		},
 	})
+
+	audit.Success(
+		ctx,
+		"chat.message.deleted",
+		"actor_id", requesterID,
+		"chat_id", msg.ChatID,
+		"message_id", msgID,
+	)
 
 	return nil
 }

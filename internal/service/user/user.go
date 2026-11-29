@@ -13,6 +13,7 @@ import (
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
 	"github.com/kkonst40/chat-service/internal/repository"
+	"github.com/kkonst40/chat-service/internal/service/audit"
 )
 
 const (
@@ -265,6 +266,16 @@ func (s *Service) AddChatUsers(ctx context.Context, chatID uuid.UUID, userNames 
 		}, recipientIDs...)
 	}
 
+	if len(addedUserIDs) > 0 {
+		audit.Success(
+			ctx,
+			"chat.user.added",
+			"actor_id", requesterID,
+			"chat_id", chatID,
+			"target_ids", addedUserIDs,
+		)
+	}
+
 	return nil
 }
 
@@ -423,6 +434,14 @@ func (s *Service) deleteChatUserAndPublish(ctx context.Context, chatID, userID, 
 		},
 	}, userIDs...)
 
+	audit.Success(
+		ctx,
+		"chat.user.removed",
+		"actor_id", requesterID,
+		"chat_id", chatID,
+		"target_id", userID,
+	)
+
 	return nil
 }
 
@@ -487,6 +506,7 @@ func (s *Service) UpdateUserRole(ctx context.Context, chatID, userID uuid.UUID, 
 		)
 	}
 
+	oldRole := user.Role
 	err = s.userRepository.UpdateUserRole(ctx, chatID, userID, newRole)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -495,6 +515,16 @@ func (s *Service) UpdateUserRole(ctx context.Context, chatID, userID uuid.UUID, 
 		return fmt.Errorf("update user %v role (to %v) in chat %v: %w", userID, newRole, chatID, err)
 	}
 	slog.DebugContext(ctx, "user role updated")
+
+	audit.Success(
+		ctx,
+		"chat.user.role_changed",
+		"actor_id", requesterID,
+		"chat_id", chatID,
+		"target_id", userID,
+		"old_role", oldRole,
+		"new_role", newRole,
+	)
 
 	return nil
 }
@@ -562,7 +592,7 @@ func (s *Service) GetUserLogins(ctx context.Context, userIDs []uuid.UUID) (map[u
 
 	cachedLogins, err := s.loginCache.GetUserLogins(ctx, userIDs)
 	if err != nil {
-		slog.ErrorContext(ctx, "user login cache GetUserLogins error", "error", err)
+		slog.WarnContext(ctx, "user_login_cache_get_failed", "error", err)
 		cachedLogins = map[uuid.UUID]string{}
 	}
 
@@ -593,7 +623,7 @@ func (s *Service) GetUserLogins(ctx context.Context, userIDs []uuid.UUID) (map[u
 	}
 
 	if err := s.loginCache.SetUserLogins(ctx, toCache); err != nil {
-		slog.ErrorContext(ctx, "user login cache SetUserLogins error", "error", err)
+		slog.WarnContext(ctx, "user_login_cache_set_failed", "error", err)
 	}
 
 	return result, nil

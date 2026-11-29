@@ -1,8 +1,12 @@
 package user
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -10,6 +14,7 @@ import (
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
 	"github.com/kkonst40/chat-service/internal/repository"
+	"github.com/kkonst40/chat-service/internal/service/logger"
 )
 
 type userKey struct {
@@ -432,6 +437,128 @@ func containsID(ids []uuid.UUID, target uuid.UUID) bool {
 	}
 
 	return false
+}
+
+func captureUserAuditLogger(t *testing.T) *bytes.Buffer {
+	t.Helper()
+
+	var buf bytes.Buffer
+	log, err := logger.New("prod", &buf)
+	if err != nil {
+		t.Fatalf("logger.New: %v", err)
+	}
+
+	previous := slog.Default()
+	slog.SetDefault(log)
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+	})
+
+	return &buf
+}
+
+func userAuditEntries(t *testing.T, buf *bytes.Buffer) []map[string]any {
+	t.Helper()
+
+	result := make([]map[string]any, 0)
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("log line is not valid JSON: %v (%q)", err, line)
+		}
+		if entry["audit"] == true {
+			result = append(result, entry)
+		}
+	}
+
+	return result
+}
+
+func TestUserMutationsEmitAuditEvents(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000610")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000611")
+	targetID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000612")
+	newUserID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000613")
+	requestID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000614")
+
+	buf := captureUserAuditLogger(t)
+
+	chat := model.Chat{ID: chatID, IsGroup: true}
+	users := []model.User{
+		{ID: requesterID, ChatID: chatID, Role: model.Admin},
+		{ID: targetID, ChatID: chatID, Role: model.Common},
+	}
+	sso := newFakeSSOClient(map[uuid.UUID]string{
+		requesterID: "requester-login",
+		targetID:    "target-login",
+		newUserID:   "newbie-login",
+	})
+	service, _, _ := newChatUserTestService(chat, users, sso)
+
+	ctx := logger.ContextWithRequestID(context.Background(), requestID)
+
+	if err := service.AddChatUsers(ctx, chatID, []string{"newbie-login"}, requesterID); err != nil {
+		t.Fatalf("AddChatUsers: %v", err)
+	}
+	if err := service.UpdateUserRole(ctx, chatID, newUserID, model.Admin, requesterID); err != nil {
+		t.Fatalf("UpdateUserRole: %v", err)
+	}
+	if err := service.DeleteChatUser(ctx, chatID, targetID, requesterID); err != nil {
+		t.Fatalf("DeleteChatUser: %v", err)
+	}
+
+	entries := userAuditEntries(t, buf)
+	if len(entries) != 3 {
+		t.Fatalf("got %d audit entries, want 3", len(entries))
+	}
+
+	if entries[0]["action"] != "chat.user.added" {
+		t.Fatalf("first action = %v, want chat.user.added", entries[0]["action"])
+	}
+	targetIDs, ok := entries[0]["target_ids"].([]any)
+	if !ok || len(targetIDs) != 1 || targetIDs[0] != newUserID.String() {
+		t.Fatalf("target_ids = %v, want [%s]", entries[0]["target_ids"], newUserID)
+	}
+
+	if entries[1]["action"] != "chat.user.role_changed" {
+		t.Fatalf("second action = %v, want chat.user.role_changed", entries[1]["action"])
+	}
+	if entries[1]["old_role"] != string(model.Common) || entries[1]["new_role"] != string(model.Admin) {
+		t.Fatalf(
+			"roles = %v -> %v, want %s -> %s",
+			entries[1]["old_role"],
+			entries[1]["new_role"],
+			model.Common,
+			model.Admin,
+		)
+	}
+
+	if entries[2]["action"] != "chat.user.removed" {
+		t.Fatalf("third action = %v, want chat.user.removed", entries[2]["action"])
+	}
+	if entries[2]["target_id"] != targetID.String() {
+		t.Fatalf("target_id = %v, want %s", entries[2]["target_id"], targetID)
+	}
+
+	for _, entry := range entries {
+		if entry["request_id"] != requestID.String() {
+			t.Fatalf("request_id = %v, want %s", entry["request_id"], requestID)
+		}
+		if entry["result"] != "success" {
+			t.Fatalf("result = %v, want success", entry["result"])
+		}
+	}
+
+	output := buf.String()
+	for _, pii := range []string{"requester-login", "target-login", "newbie-login"} {
+		if strings.Contains(output, pii) {
+			t.Fatalf("audit log contains login %q", pii)
+		}
+	}
 }
 
 func TestGetChatUsersAccess(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
 	"github.com/kkonst40/chat-service/internal/repository"
+	"github.com/kkonst40/chat-service/internal/service/audit"
 )
 
 type Service struct {
@@ -155,11 +156,19 @@ func (s *Service) CreateGroupChat(ctx context.Context, name string, userNames []
 		},
 	})
 
+	audit.Success(
+		ctx,
+		"chat.created",
+		"actor_id", requesterID,
+		"chat_id", chat.ID,
+		"target_ids", userIDs,
+	)
+
 	return chat, nil
 }
 
 func (s *Service) CreatePersonalChat(ctx context.Context, userID1 uuid.UUID, userName2 string) (model.Chat, error) {
-	slog.DebugContext(ctx, "chatService.CreatePersonalChat", "user1", userID1, "user2", userName2)
+	slog.DebugContext(ctx, "chatService.CreatePersonalChat", "user_id", userID1)
 
 	newID, err := uuid.NewV7()
 	if err != nil {
@@ -197,6 +206,14 @@ func (s *Service) CreatePersonalChat(ctx context.Context, userID1 uuid.UUID, use
 		},
 	})
 
+	audit.Success(
+		ctx,
+		"chat.created",
+		"actor_id", userID1,
+		"chat_id", chat.ID,
+		"target_id", userID2,
+	)
+
 	return chat, nil
 }
 
@@ -224,6 +241,8 @@ func (s *Service) UpdateChatName(ctx context.Context, chatID uuid.UUID, name str
 		},
 	})
 
+	audit.Success(ctx, "chat.renamed", "actor_id", requesterID, "chat_id", chatID)
+
 	return nil
 }
 
@@ -250,6 +269,14 @@ func (s *Service) DeleteChat(ctx context.Context, chatID uuid.UUID, requesterID 
 		ChatID:  chatID,
 		Payload: event.DeleteChatEvent{},
 	}, userIDs...)
+
+	audit.Success(
+		ctx,
+		"chat.deleted",
+		"actor_id", requesterID,
+		"chat_id", chatID,
+		"target_ids", userIDs,
+	)
 
 	return nil
 }
