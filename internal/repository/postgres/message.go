@@ -2,22 +2,23 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kkonst40/chat-service/internal/domain/model"
 	"github.com/kkonst40/chat-service/internal/repository"
 )
 
 type MessageRepository struct {
-	db *sql.DB
+	db *pgxpool.Pool
 }
 
-func NewMessageRepository(db *sql.DB) *MessageRepository {
+func NewMessageRepository(db *pgxpool.Pool) *MessageRepository {
 	return &MessageRepository{
 		db: db,
 	}
@@ -33,7 +34,7 @@ func (r *MessageRepository) GetMessage(ctx context.Context, msgID uuid.UUID) (mo
 	slog.DebugContext(ctx, "getting message from DB", "msgID", msgID)
 
 	var msg model.Message
-	err := r.db.QueryRowContext(ctx, query, msgID).Scan(
+	err := r.db.QueryRow(ctx, query, msgID).Scan(
 		&msg.ID,
 		&msg.UserID,
 		&msg.ChatID,
@@ -41,7 +42,7 @@ func (r *MessageRepository) GetMessage(ctx context.Context, msgID uuid.UUID) (mo
 		&msg.CreatedAt,
 	)
 
-	if err == sql.ErrNoRows {
+	if err == pgx.ErrNoRows {
 		return model.Message{}, repository.ErrNotFound
 	}
 	if err != nil {
@@ -71,12 +72,12 @@ func (r *MessageRepository) GetChatMessages(ctx context.Context, chatID uuid.UUI
 
 	slog.DebugContext(ctx, "getting chat messages from DB", "chatID", chatID)
 
-	var rows *sql.Rows
+	var rows pgx.Rows
 	var err error
 	if from == uuid.Nil {
-		rows, err = r.db.QueryContext(ctx, queryStart, chatID, count)
+		rows, err = r.db.Query(ctx, queryStart, chatID, count)
 	} else {
-		rows, err = r.db.QueryContext(ctx, query, chatID, from, count)
+		rows, err = r.db.Query(ctx, query, chatID, from, count)
 	}
 
 	if err != nil {
@@ -122,14 +123,16 @@ func (r *MessageRepository) CreateMessage(ctx context.Context, msg *model.Messag
 
 	slog.DebugContext(ctx, "creating new message in DB", "msgID", msg.ID)
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 
-	defer tx.Rollback()
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 
-	if _, err = tx.ExecContext(
+	if _, err = tx.Exec(
 		ctx,
 		msgQuery,
 		msg.ID,
@@ -151,21 +154,16 @@ func (r *MessageRepository) CreateMessage(ctx context.Context, msg *model.Messag
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 
-	res, err := tx.ExecContext(ctx, chatQuery, msg.CreatedAt, msg.ChatID)
+	res, err := tx.Exec(ctx, chatQuery, msg.CreatedAt, msg.ChatID)
 	if err != nil {
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 
-	rowsAffected, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
-	}
-
-	if rowsAffected == 0 {
+	if res.RowsAffected() == 0 {
 		return repository.ErrNotFound
 	}
 
-	if err = tx.Commit(); err != nil {
+	if err = tx.Commit(ctx); err != nil {
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 
@@ -181,17 +179,12 @@ func (r *MessageRepository) UpdateMessage(ctx context.Context, msg *model.Messag
 
 	slog.DebugContext(ctx, "updating message in DB", "msgID", msg.ID)
 
-	res, err := r.db.ExecContext(ctx, query, msg.Text, msg.ID)
+	res, err := r.db.Exec(ctx, query, msg.Text, msg.ID)
 	if err != nil {
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 
-	rowsAffected, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
-	}
-
-	if rowsAffected == 0 {
+	if res.RowsAffected() == 0 {
 		return repository.ErrNotFound
 	}
 
@@ -206,7 +199,7 @@ func (r *MessageRepository) DeleteMessage(ctx context.Context, msgID uuid.UUID) 
 
 	slog.DebugContext(ctx, "deleting message in DB", "msgID", msgID)
 
-	if _, err := r.db.ExecContext(ctx, query, msgID); err != nil {
+	if _, err := r.db.Exec(ctx, query, msgID); err != nil {
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 

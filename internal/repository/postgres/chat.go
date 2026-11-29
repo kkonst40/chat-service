@@ -2,20 +2,21 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"log/slog"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kkonst40/chat-service/internal/domain/model"
 	"github.com/kkonst40/chat-service/internal/repository"
 )
 
 type ChatRepository struct {
-	db *sql.DB
+	db *pgxpool.Pool
 }
 
-func NewChatRepository(db *sql.DB) *ChatRepository {
+func NewChatRepository(db *pgxpool.Pool) *ChatRepository {
 	return &ChatRepository{
 		db: db,
 	}
@@ -31,14 +32,14 @@ func (r *ChatRepository) GetChat(ctx context.Context, chatID uuid.UUID) (model.C
 	slog.DebugContext(ctx, "getting chat from DB", "chatID", chatID)
 
 	var chat model.Chat
-	err := r.db.QueryRowContext(ctx, query, chatID).Scan(
+	err := r.db.QueryRow(ctx, query, chatID).Scan(
 		&chat.ID,
 		&chat.Name,
 		&chat.IsGroup,
 		&chat.LastMessageAt,
 	)
 
-	if err == sql.ErrNoRows {
+	if err == pgx.ErrNoRows {
 		return model.Chat{}, repository.ErrNotFound
 	}
 	if err != nil {
@@ -69,16 +70,16 @@ func (r *ChatRepository) GetUserChats(ctx context.Context, userID uuid.UUID, fil
 
 	slog.DebugContext(ctx, "getting user chats from DB", "userID", userID)
 
-	var rows *sql.Rows
+	var rows pgx.Rows
 	var err error
 
 	switch filter {
 	case model.AllChats:
-		rows, err = r.db.QueryContext(ctx, queryAll, userID)
+		rows, err = r.db.Query(ctx, queryAll, userID)
 	case model.GroupChats:
-		rows, err = r.db.QueryContext(ctx, queryOneOf, userID, true)
+		rows, err = r.db.Query(ctx, queryOneOf, userID, true)
 	case model.PersonalChats:
-		rows, err = r.db.QueryContext(ctx, queryOneOf, userID, false)
+		rows, err = r.db.Query(ctx, queryOneOf, userID, false)
 	}
 
 	if err != nil {
@@ -128,13 +129,15 @@ func (r *ChatRepository) CreateGroupChat(ctx context.Context, chat *model.Chat, 
 
 	slog.DebugContext(ctx, "creating new chat with creator and other users in DB", "chatID", chat.ID, "userID", creatorID)
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
-	defer tx.Rollback()
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 
-	if _, err = tx.ExecContext(
+	if _, err = tx.Exec(
 		ctx,
 		chatQuery,
 		chat.ID,
@@ -145,7 +148,7 @@ func (r *ChatRepository) CreateGroupChat(ctx context.Context, chat *model.Chat, 
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 
-	if _, err = tx.ExecContext(
+	if _, err = tx.Exec(
 		ctx,
 		creatorQuery,
 		creatorID,
@@ -156,12 +159,12 @@ func (r *ChatRepository) CreateGroupChat(ctx context.Context, chat *model.Chat, 
 	}
 
 	if len(userIDs) > 0 {
-		if _, err = tx.ExecContext(ctx, usersQuery, chat.ID, model.Common, userIDs); err != nil {
+		if _, err = tx.Exec(ctx, usersQuery, chat.ID, model.Common, userIDs); err != nil {
 			return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 		}
 	}
 
-	if err = tx.Commit(); err != nil {
+	if err = tx.Commit(ctx); err != nil {
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 
@@ -178,13 +181,15 @@ func (r *ChatRepository) CreatePersonalChat(ctx context.Context, chat *model.Cha
 		VALUES ($1, $2, $3), ($4, $5, $6)
 	`
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
-	defer tx.Rollback()
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 
-	if _, err = tx.ExecContext(
+	if _, err = tx.Exec(
 		ctx,
 		chatQuery,
 		chat.ID,
@@ -195,7 +200,7 @@ func (r *ChatRepository) CreatePersonalChat(ctx context.Context, chat *model.Cha
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 
-	if _, err = tx.ExecContext(
+	if _, err = tx.Exec(
 		ctx,
 		userQuery,
 		userID1,
@@ -208,7 +213,7 @@ func (r *ChatRepository) CreatePersonalChat(ctx context.Context, chat *model.Cha
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 
-	if err = tx.Commit(); err != nil {
+	if err = tx.Commit(ctx); err != nil {
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 
@@ -224,17 +229,12 @@ func (r *ChatRepository) UpdateChatName(ctx context.Context, chatID uuid.UUID, n
 
 	slog.DebugContext(ctx, "updating chat name in DB", "chat_id", chatID)
 
-	res, err := r.db.ExecContext(ctx, query, name, chatID)
+	res, err := r.db.Exec(ctx, query, name, chatID)
 	if err != nil {
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 
-	rowsAffected, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
-	}
-
-	if rowsAffected == 0 {
+	if res.RowsAffected() == 0 {
 		return repository.ErrNotFound
 	}
 
@@ -249,7 +249,7 @@ func (r *ChatRepository) DeleteChat(ctx context.Context, chatID uuid.UUID) error
 
 	slog.DebugContext(ctx, "deleting the chat from DB", "chatID", chatID)
 
-	if _, err := r.db.ExecContext(ctx, query, chatID); err != nil {
+	if _, err := r.db.Exec(ctx, query, chatID); err != nil {
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 
@@ -273,7 +273,7 @@ func (r *ChatRepository) DeletePersonalChat(ctx context.Context, userID1, userID
 
 	slog.DebugContext(ctx, "deleting personal chat from DB", "userID1", userID1, "userID2", userID2)
 
-	if _, err := r.db.ExecContext(ctx, query, userID1, userID2); err != nil {
+	if _, err := r.db.Exec(ctx, query, userID1, userID2); err != nil {
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
 	}
 
@@ -293,7 +293,7 @@ func (r *ChatRepository) ChatExists(ctx context.Context, chatID uuid.UUID) (bool
 
 	var exists bool
 
-	err := r.db.QueryRowContext(ctx, query, chatID).Scan(
+	err := r.db.QueryRow(ctx, query, chatID).Scan(
 		&exists,
 	)
 
