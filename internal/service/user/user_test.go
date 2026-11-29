@@ -135,6 +135,86 @@ func (r *fakeUserRepository) UserInChat(_ context.Context, chatID, userID uuid.U
 	return ok, nil
 }
 
+type fakeChatRepository struct {
+	chats map[uuid.UUID]model.Chat
+}
+
+func newFakeChatRepository(chats ...model.Chat) *fakeChatRepository {
+	repo := &fakeChatRepository{
+		chats: make(map[uuid.UUID]model.Chat, len(chats)),
+	}
+	for _, chat := range chats {
+		repo.chats[chat.ID] = chat
+	}
+
+	return repo
+}
+
+func (r *fakeChatRepository) GetChat(_ context.Context, chatID uuid.UUID) (model.Chat, error) {
+	chat, ok := r.chats[chatID]
+	if !ok {
+		return model.Chat{}, repository.ErrNotFound
+	}
+
+	return chat, nil
+}
+
+type fakeSSOClient struct {
+	idsByLogin map[string]uuid.UUID
+	loginsByID map[uuid.UUID]string
+	err        error
+}
+
+func newFakeSSOClient(logins map[uuid.UUID]string) *fakeSSOClient {
+	idsByLogin := make(map[string]uuid.UUID, len(logins))
+	for id, login := range logins {
+		idsByLogin[login] = id
+	}
+
+	return &fakeSSOClient{
+		idsByLogin: idsByLogin,
+		loginsByID: logins,
+	}
+}
+
+func (c *fakeSSOClient) ExistMany(_ context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+
+	return userIDs, nil
+}
+
+func (c *fakeSSOClient) GetUsersLogins(_ context.Context, userIDs []uuid.UUID) ([]model.UserInfo, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+
+	result := make([]model.UserInfo, 0, len(userIDs))
+	for _, userID := range userIDs {
+		if login, ok := c.loginsByID[userID]; ok {
+			result = append(result, model.UserInfo{ID: userID, Login: login})
+		}
+	}
+
+	return result, nil
+}
+
+func (c *fakeSSOClient) GetUsersIDs(_ context.Context, userLogins []string) ([]model.UserInfo, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+
+	result := make([]model.UserInfo, 0, len(userLogins))
+	for _, login := range userLogins {
+		if userID, ok := c.idsByLogin[login]; ok {
+			result = append(result, model.UserInfo{ID: userID, Login: login})
+		}
+	}
+
+	return result, nil
+}
+
 type publishedEvent struct {
 	event   event.Event
 	userIDs []uuid.UUID
@@ -232,7 +312,7 @@ func TestUpdateUserRoleMatrix(t *testing.T) {
 				model.User{ID: requesterID, ChatID: chatID, Role: tt.requesterRole},
 				model.User{ID: targetID, ChatID: chatID, Role: tt.targetRole},
 			)
-			service := New(repo, nil, nil, nil)
+			service := New(repo, nil, nil, nil, nil)
 
 			err := service.UpdateUserRole(context.Background(), chatID, targetID, tt.newRole, requesterID)
 
@@ -267,7 +347,7 @@ func TestUpdateUserRoleRejectsSelfChange(t *testing.T) {
 	userID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000002")
 
 	repo := newFakeUserRepository(model.User{ID: userID, ChatID: chatID, Role: model.Owner})
-	service := New(repo, nil, nil, nil)
+	service := New(repo, nil, nil, nil, nil)
 
 	err := service.UpdateUserRole(context.Background(), chatID, userID, model.Common, userID)
 	if !errors.Is(err, errs.ErrForbidden) {
@@ -287,7 +367,7 @@ func TestUpdateUserRoleRejectsInvalidRole(t *testing.T) {
 		model.User{ID: requesterID, ChatID: chatID, Role: model.Owner},
 		model.User{ID: targetID, ChatID: chatID, Role: model.Common},
 	)
-	service := New(repo, nil, nil, nil)
+	service := New(repo, nil, nil, nil, nil)
 
 	err := service.UpdateUserRole(context.Background(), chatID, targetID, model.Role("superadmin"), requesterID)
 	if !errors.Is(err, errs.ErrInvalidRequest) {
@@ -304,7 +384,7 @@ func TestUpdateUserRoleMapsMissingRequesterToNotFound(t *testing.T) {
 	targetID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000003")
 
 	repo := newFakeUserRepository(model.User{ID: targetID, ChatID: chatID, Role: model.Common})
-	service := New(repo, nil, nil, nil)
+	service := New(repo, nil, nil, nil, nil)
 
 	err := service.UpdateUserRole(context.Background(), chatID, targetID, model.Admin, requesterID)
 	if !errors.Is(err, errs.ErrChatNotFound) {
@@ -321,7 +401,7 @@ func TestUpdateUserRoleMapsMissingTargetToNotFound(t *testing.T) {
 	targetID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000003")
 
 	repo := newFakeUserRepository(model.User{ID: requesterID, ChatID: chatID, Role: model.Owner})
-	service := New(repo, nil, nil, nil)
+	service := New(repo, nil, nil, nil, nil)
 
 	err := service.UpdateUserRole(context.Background(), chatID, targetID, model.Admin, requesterID)
 	if !errors.Is(err, errs.ErrUserNotFound) {
@@ -329,5 +409,346 @@ func TestUpdateUserRoleMapsMissingTargetToNotFound(t *testing.T) {
 	}
 	if repo.updateRoleCall != 0 {
 		t.Fatalf("UpdateUserRole was called %d times, want 0", repo.updateRoleCall)
+	}
+}
+
+func newAddChatUsersService(
+	chat model.Chat,
+	users []model.User,
+	ssoClient *fakeSSOClient,
+) (*Service, *fakeUserRepository, *fakeDispatcher) {
+	repo := newFakeUserRepository(users...)
+	dispatcher := &fakeDispatcher{}
+	service := New(repo, newFakeChatRepository(chat), dispatcher, ssoClient, nil)
+
+	return service, repo, dispatcher
+}
+
+func containsID(ids []uuid.UUID, target uuid.UUID) bool {
+	for _, id := range ids {
+		if id == target {
+			return true
+		}
+	}
+
+	return false
+}
+
+func TestAddChatUsersPermissionMatrix(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000010")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000011")
+	existingID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000012")
+	newUserID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000013")
+
+	tests := []struct {
+		name          string
+		requesterRole model.Role
+		wantErr       error
+		wantAdded     bool
+	}{
+		{name: "common cannot add users", requesterRole: model.Common, wantErr: errs.ErrForbidden},
+		{name: "admin can add users", requesterRole: model.Admin, wantAdded: true},
+		{name: "owner can add users", requesterRole: model.Owner, wantAdded: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			chat := model.Chat{ID: chatID, IsGroup: true}
+			users := []model.User{
+				{ID: requesterID, ChatID: chatID, Role: tt.requesterRole},
+				{ID: existingID, ChatID: chatID, Role: model.Common},
+			}
+			sso := newFakeSSOClient(map[uuid.UUID]string{
+				requesterID: "requester",
+				newUserID:   "newbie",
+			})
+			service, repo, dispatcher := newAddChatUsersService(chat, users, sso)
+
+			err := service.AddChatUsers(context.Background(), chatID, []string{"newbie"}, requesterID)
+
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("error = %v, want %v", err, tt.wantErr)
+				}
+				if repo.addUsersCalls != 0 {
+					t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
+				}
+				if len(dispatcher.events) != 0 {
+					t.Fatalf("published %d events, want 0", len(dispatcher.events))
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !tt.wantAdded {
+				t.Fatal("test case does not expect users to be added")
+			}
+			if repo.addUsersCalls != 1 {
+				t.Fatalf("AddChatUsers was called %d times, want 1", repo.addUsersCalls)
+			}
+			if len(repo.addedUserIDs) != 1 || repo.addedUserIDs[0] != newUserID {
+				t.Fatalf("added IDs = %v, want [%v]", repo.addedUserIDs, newUserID)
+			}
+			if len(dispatcher.events) != 1 {
+				t.Fatalf("published %d events, want 1", len(dispatcher.events))
+			}
+			if dispatcher.events[0].event.Type != event.CreateChatUser {
+				t.Fatalf("event type = %v, want %v", dispatcher.events[0].event.Type, event.CreateChatUser)
+			}
+			if !containsID(dispatcher.events[0].userIDs, requesterID) ||
+				!containsID(dispatcher.events[0].userIDs, existingID) ||
+				!containsID(dispatcher.events[0].userIDs, newUserID) {
+				t.Fatalf("event recipients = %v, want all participants", dispatcher.events[0].userIDs)
+			}
+		})
+	}
+}
+
+func TestAddChatUsersRejectsPersonalChat(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000020")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000021")
+	newUserID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000022")
+
+	tests := []struct {
+		name          string
+		requesterRole model.Role
+		wantErr       error
+	}{
+		{name: "admin cannot add to personal chat", requesterRole: model.Admin, wantErr: errs.ErrInvalidRequest},
+		{name: "owner cannot add to personal chat", requesterRole: model.Owner, wantErr: errs.ErrInvalidRequest},
+		{name: "common cannot add to personal chat", requesterRole: model.Common, wantErr: errs.ErrForbidden},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			chat := model.Chat{ID: chatID, IsGroup: false}
+			users := []model.User{{ID: requesterID, ChatID: chatID, Role: tt.requesterRole}}
+			sso := newFakeSSOClient(map[uuid.UUID]string{newUserID: "newbie"})
+			service, repo, _ := newAddChatUsersService(chat, users, sso)
+
+			err := service.AddChatUsers(context.Background(), chatID, []string{"newbie"}, requesterID)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tt.wantErr)
+			}
+			if repo.addUsersCalls != 0 {
+				t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
+			}
+		})
+	}
+}
+
+func TestAddChatUsersHidesMissingChatAndNonMember(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000030")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000031")
+
+	t.Run("missing chat", func(t *testing.T) {
+		service := New(newFakeUserRepository(), newFakeChatRepository(), &fakeDispatcher{}, newFakeSSOClient(nil), nil)
+
+		err := service.AddChatUsers(context.Background(), chatID, []string{"newbie"}, requesterID)
+		if !errors.Is(err, errs.ErrChatNotFound) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
+		}
+	})
+
+	t.Run("non-member", func(t *testing.T) {
+		chat := model.Chat{ID: chatID, IsGroup: true}
+		service, repo, _ := newAddChatUsersService(chat, nil, newFakeSSOClient(nil))
+
+		err := service.AddChatUsers(context.Background(), chatID, []string{"newbie"}, requesterID)
+		if !errors.Is(err, errs.ErrChatNotFound) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
+		}
+		if repo.addUsersCalls != 0 {
+			t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
+		}
+	})
+}
+
+func TestAddChatUsersUnknownLoginIsAtomic(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000040")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000041")
+	knownUserID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000042")
+
+	chat := model.Chat{ID: chatID, IsGroup: true}
+	users := []model.User{{ID: requesterID, ChatID: chatID, Role: model.Admin}}
+	sso := newFakeSSOClient(map[uuid.UUID]string{
+		requesterID: "requester",
+		knownUserID: "known",
+	})
+	service, repo, dispatcher := newAddChatUsersService(chat, users, sso)
+
+	err := service.AddChatUsers(context.Background(), chatID, []string{"known", "missing"}, requesterID)
+	if !errors.Is(err, errs.ErrUserNotFound) {
+		t.Fatalf("error = %v, want %v", err, errs.ErrUserNotFound)
+	}
+	if repo.addUsersCalls != 0 {
+		t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
+	}
+	if len(dispatcher.events) != 0 {
+		t.Fatalf("published %d events, want 0", len(dispatcher.events))
+	}
+	if _, err := repo.GetChatUser(context.Background(), chatID, knownUserID); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("known user was added despite atomic failure: %v", err)
+	}
+}
+
+func TestAddChatUsersDeduplicatesAndIgnoresSelf(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000050")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000051")
+	newUserID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000052")
+
+	chat := model.Chat{ID: chatID, IsGroup: true}
+	users := []model.User{{ID: requesterID, ChatID: chatID, Role: model.Admin}}
+	sso := newFakeSSOClient(map[uuid.UUID]string{
+		requesterID: "admin",
+		newUserID:   "newbie",
+	})
+	service, repo, dispatcher := newAddChatUsersService(chat, users, sso)
+
+	err := service.AddChatUsers(context.Background(), chatID, []string{"newbie", "newbie", "admin"}, requesterID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if repo.addUsersCalls != 1 {
+		t.Fatalf("AddChatUsers was called %d times, want 1", repo.addUsersCalls)
+	}
+	if len(repo.addedUserIDs) != 1 || repo.addedUserIDs[0] != newUserID {
+		t.Fatalf("added IDs = %v, want [%v]", repo.addedUserIDs, newUserID)
+	}
+	if len(dispatcher.events) != 1 {
+		t.Fatalf("published %d events, want 1", len(dispatcher.events))
+	}
+	if !containsID(dispatcher.events[0].userIDs, requesterID) ||
+		!containsID(dispatcher.events[0].userIDs, newUserID) {
+		t.Fatalf("event recipients = %v, want requester and new user", dispatcher.events[0].userIDs)
+	}
+}
+
+func TestAddChatUsersNoOpWhenAlreadyMember(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000060")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000061")
+	memberID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000062")
+
+	chat := model.Chat{ID: chatID, IsGroup: true}
+	users := []model.User{
+		{ID: requesterID, ChatID: chatID, Role: model.Admin},
+		{ID: memberID, ChatID: chatID, Role: model.Common},
+	}
+	sso := newFakeSSOClient(map[uuid.UUID]string{
+		requesterID: "admin",
+		memberID:    "member",
+	})
+	service, repo, dispatcher := newAddChatUsersService(chat, users, sso)
+
+	err := service.AddChatUsers(context.Background(), chatID, []string{"member"}, requesterID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if repo.addUsersCalls != 0 {
+		t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
+	}
+	if len(dispatcher.events) != 0 {
+		t.Fatalf("published %d events, want 0", len(dispatcher.events))
+	}
+}
+
+func TestAddChatUsersLimits(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000070")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000071")
+
+	t.Run("per request limit", func(t *testing.T) {
+		names := make([]string, 0, maxUsersPerAdd+1)
+		logins := map[uuid.UUID]string{requesterID: "admin"}
+		for i := 0; i <= maxUsersPerAdd; i++ {
+			userID := uuid.New()
+			name := "user" + userID.String()
+			names = append(names, name)
+			logins[userID] = name
+		}
+		sso := newFakeSSOClient(logins)
+
+		chat := model.Chat{ID: chatID, IsGroup: true}
+		users := []model.User{{ID: requesterID, ChatID: chatID, Role: model.Admin}}
+		service, repo, _ := newAddChatUsersService(chat, users, sso)
+
+		err := service.AddChatUsers(context.Background(), chatID, names, requesterID)
+		if !errors.Is(err, errs.ErrInvalidRequest) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrInvalidRequest)
+		}
+		if repo.addUsersCalls != 0 {
+			t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
+		}
+	})
+
+	t.Run("chat member limit", func(t *testing.T) {
+		users := make([]model.User, 0, maxChatUsers)
+		logins := map[uuid.UUID]string{requesterID: "admin"}
+		users = append(users, model.User{ID: requesterID, ChatID: chatID, Role: model.Admin})
+		for i := 0; i < maxChatUsers-2; i++ {
+			userID := uuid.New()
+			users = append(users, model.User{ID: userID, ChatID: chatID, Role: model.Common})
+			logins[userID] = "member" + userID.String()
+		}
+
+		firstNewID := uuid.New()
+		secondNewID := uuid.New()
+		logins[firstNewID] = "new1"
+		logins[secondNewID] = "new2"
+
+		chat := model.Chat{ID: chatID, IsGroup: true}
+		service, repo, _ := newAddChatUsersService(chat, users, newFakeSSOClient(logins))
+
+		err := service.AddChatUsers(context.Background(), chatID, []string{"new1", "new2"}, requesterID)
+		if !errors.Is(err, errs.ErrConflict) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrConflict)
+		}
+		if repo.addUsersCalls != 0 {
+			t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
+		}
+	})
+}
+
+func TestAddChatUsersPublishesOneEventPerAddedUser(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000080")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000081")
+	existingID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000082")
+	firstNewID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000083")
+	secondNewID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000084")
+
+	chat := model.Chat{ID: chatID, IsGroup: true}
+	users := []model.User{
+		{ID: requesterID, ChatID: chatID, Role: model.Admin},
+		{ID: existingID, ChatID: chatID, Role: model.Common},
+	}
+	sso := newFakeSSOClient(map[uuid.UUID]string{
+		requesterID: "admin",
+		existingID:  "existing",
+		firstNewID:  "new1",
+		secondNewID: "new2",
+	})
+	service, repo, dispatcher := newAddChatUsersService(chat, users, sso)
+
+	err := service.AddChatUsers(context.Background(), chatID, []string{"new1", "new2"}, requesterID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(repo.addedUserIDs) != 2 {
+		t.Fatalf("added %d users, want 2", len(repo.addedUserIDs))
+	}
+	if len(dispatcher.events) != 2 {
+		t.Fatalf("published %d events, want 2", len(dispatcher.events))
+	}
+
+	for _, published := range dispatcher.events {
+		if published.event.Type != event.CreateChatUser {
+			t.Fatalf("event type = %v, want %v", published.event.Type, event.CreateChatUser)
+		}
+		for _, userID := range []uuid.UUID{requesterID, existingID, firstNewID, secondNewID} {
+			if !containsID(published.userIDs, userID) {
+				t.Fatalf("event recipients = %v, missing %v", published.userIDs, userID)
+			}
+		}
 	}
 }

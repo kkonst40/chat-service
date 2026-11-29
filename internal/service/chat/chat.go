@@ -144,12 +144,9 @@ func (s *Service) CreateGroupChat(ctx context.Context, name string, userNames []
 	}
 	slog.DebugContext(ctx, "chat created")
 
-	err = s.userService.AddChatUsers(ctx, chat.ID, userNames, requesterID)
-	if err != nil {
-		return model.Chat{}, fmt.Errorf("add users to new chat: %w", err)
-	}
-	slog.DebugContext(ctx, "chat users added")
-
+	// The repository already inserted the creator and all initial participants.
+	// Calling AddChatUsers here would re-run its authorization/limit checks after
+	// the chat was committed and could turn a successful creation into an error.
 	s.dispatcher.Publish(event.Event{
 		Type:   event.CreateChat,
 		ChatID: newID,

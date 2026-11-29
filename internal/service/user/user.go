@@ -6,19 +6,25 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"strings"
 
 	"github.com/google/uuid"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
 	"github.com/kkonst40/chat-service/internal/repository"
-	"github.com/kkonst40/chat-service/internal/service/integration/sso"
+)
+
+const (
+	maxChatUsers   = 100
+	maxUsersPerAdd = 50
 )
 
 type Service struct {
 	userRepository UserRepository
+	chatRepository ChatRepository
 	dispatcher     Dispatcher
-	ssoClient      *sso.Service
+	ssoClient      SSOClient
 	loginCache     UserLoginCache
 }
 
@@ -38,18 +44,30 @@ type UserRepository interface {
 	UserInChat(ctx context.Context, chatID, userID uuid.UUID) (bool, error)
 }
 
+type ChatRepository interface {
+	GetChat(ctx context.Context, chatID uuid.UUID) (model.Chat, error)
+}
+
+type SSOClient interface {
+	ExistMany(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error)
+	GetUsersLogins(ctx context.Context, userIDs []uuid.UUID) ([]model.UserInfo, error)
+	GetUsersIDs(ctx context.Context, userLogins []string) ([]model.UserInfo, error)
+}
+
 type Dispatcher interface {
 	Publish(e event.Event, userIDs ...uuid.UUID)
 }
 
 func New(
 	userRepository UserRepository,
+	chatRepository ChatRepository,
 	dispatcher Dispatcher,
-	ssoClient *sso.Service,
+	ssoClient SSOClient,
 	loginCache UserLoginCache,
 ) *Service {
 	return &Service{
 		userRepository: userRepository,
+		chatRepository: chatRepository,
 		dispatcher:     dispatcher,
 		ssoClient:      ssoClient,
 		loginCache:     loginCache,
@@ -97,29 +115,122 @@ func (s *Service) GetChatUserIDs(ctx context.Context, chatID uuid.UUID) ([]uuid.
 func (s *Service) AddChatUsers(ctx context.Context, chatID uuid.UUID, userNames []string, requesterID uuid.UUID) error {
 	slog.DebugContext(ctx, "userService.AddChatUsers", "chatID", chatID)
 
-	if !s.UserInChat(ctx, chatID, requesterID) {
+	chat, err := s.chatRepository.GetChat(ctx, chatID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return fmt.Errorf("%w: ID %v", errs.ErrChatNotFound, chatID)
+		}
+		return fmt.Errorf("get chat %v before adding users: %w", chatID, err)
+	}
+
+	requester, err := s.userRepository.GetChatUser(ctx, chatID, requesterID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			// Do not reveal whether the chat exists to a non-member.
+			return fmt.Errorf(
+				"%w: user %v is not in chat %v",
+				errs.ErrChatNotFound,
+				requesterID,
+				chatID,
+			)
+		}
+		return fmt.Errorf("get requester %v before adding users: %w", requesterID, err)
+	}
+
+	if model.UserPriority[requester.Role] < model.UserPriority[model.Admin] {
 		return fmt.Errorf(
-			"%w: user %v is not in chat %v",
+			"%w: user %v has no permission to add users to chat %v",
 			errs.ErrForbidden,
 			requesterID,
 			chatID,
 		)
 	}
 
-	userIDsMap, err := s.GetUserIDs(ctx, userNames)
+	if !chat.IsGroup {
+		return fmt.Errorf("%w: cannot add users to a personal chat", errs.ErrInvalidRequest)
+	}
+
+	names, err := normalizeUserNames(userNames)
+	if err != nil {
+		return err
+	}
+
+	userIDsMap, err := s.GetUserIDs(ctx, names)
 	if err != nil {
 		return fmt.Errorf("get user IDs before add to chat %v: %w", chatID, err)
 	}
 
-	userIDs := make([]uuid.UUID, 0, len(userIDsMap))
-	for _, userName := range userNames {
-		userID, ok := userIDsMap[userName]
-		if ok {
-			userIDs = append(userIDs, userID)
+	missingNames := make([]string, 0)
+	for _, name := range names {
+		if _, ok := userIDsMap[name]; !ok {
+			missingNames = append(missingNames, name)
 		}
 	}
+	if len(missingNames) > 0 {
+		return fmt.Errorf("%w: unknown user names: %s", errs.ErrUserNotFound, strings.Join(missingNames, ", "))
+	}
 
-	addedUserIDs, err := s.userRepository.AddChatUsers(ctx, chatID, userIDs)
+	existingUsers, err := s.userRepository.GetChatUsers(ctx, chatID)
+	if err != nil {
+		return fmt.Errorf("get chat %v users before add: %w", chatID, err)
+	}
+
+	existingIDs := make(map[uuid.UUID]struct{}, len(existingUsers))
+	recipientIDs := make([]uuid.UUID, 0, len(existingUsers)+len(names))
+	for _, user := range existingUsers {
+		existingIDs[user.ID] = struct{}{}
+		recipientIDs = append(recipientIDs, user.ID)
+	}
+
+	toAdd := make([]uuid.UUID, 0, len(names))
+	loginByID := make(map[uuid.UUID]string, len(names))
+	seenIDs := make(map[uuid.UUID]struct{}, len(names))
+	for _, name := range names {
+		userID := userIDsMap[name]
+		loginByID[userID] = name
+
+		if userID == requesterID {
+			continue
+		}
+		if _, ok := existingIDs[userID]; ok {
+			continue
+		}
+		if _, ok := seenIDs[userID]; ok {
+			continue
+		}
+
+		seenIDs[userID] = struct{}{}
+		toAdd = append(toAdd, userID)
+	}
+
+	// Adding an existing participant or the requester is an idempotent no-op.
+	if len(toAdd) == 0 {
+		return nil
+	}
+
+	if len(toAdd) > maxUsersPerAdd {
+		return fmt.Errorf(
+			"%w: cannot add more than %d users at once",
+			errs.ErrInvalidRequest,
+			maxUsersPerAdd,
+		)
+	}
+
+	if len(existingUsers)+len(toAdd) > maxChatUsers {
+		return fmt.Errorf(
+			"%w: chat %v cannot have more than %d users",
+			errs.ErrConflict,
+			chatID,
+			maxChatUsers,
+		)
+	}
+
+	requesterLogins, err := s.GetUserLogins(ctx, []uuid.UUID{requesterID})
+	if err != nil {
+		return fmt.Errorf("get requester %v login before adding users: %w", requesterID, err)
+	}
+
+	addedUserIDs, err := s.userRepository.AddChatUsers(ctx, chatID, toAdd)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return fmt.Errorf("%w: ID %v", errs.ErrChatNotFound, chatID)
@@ -128,10 +239,7 @@ func (s *Service) AddChatUsers(ctx context.Context, chatID uuid.UUID, userNames 
 	}
 	slog.DebugContext(ctx, "chat users added")
 
-	userNamesMap, err := s.GetUserLogins(ctx, append(addedUserIDs, requesterID))
-	if err != nil {
-		return fmt.Errorf("get added to chat %v user names to publish event: %w", chatID, err)
-	}
+	recipientIDs = append(recipientIDs, toAdd...)
 
 	for _, addedUserID := range addedUserIDs {
 		s.dispatcher.Publish(event.Event{
@@ -139,14 +247,37 @@ func (s *Service) AddChatUsers(ctx context.Context, chatID uuid.UUID, userNames 
 			ChatID: chatID,
 			Payload: event.CreateUserEvent{
 				UserID:      requesterID,
-				UserName:    userNamesMap[requesterID],
+				UserName:    requesterLogins[requesterID],
 				NewUserID:   addedUserID,
-				NewUserName: userNamesMap[addedUserID],
+				NewUserName: loginByID[addedUserID],
 			},
-		})
+		}, recipientIDs...)
 	}
 
 	return nil
+}
+
+func normalizeUserNames(userNames []string) ([]string, error) {
+	if len(userNames) == 0 {
+		return nil, fmt.Errorf("%w: user names are required", errs.ErrInvalidRequest)
+	}
+
+	names := make([]string, 0, len(userNames))
+	seen := make(map[string]struct{}, len(userNames))
+	for _, rawName := range userNames {
+		name := strings.TrimSpace(rawName)
+		if name == "" {
+			return nil, fmt.Errorf("%w: empty user name", errs.ErrInvalidRequest)
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+
+	return names, nil
 }
 
 func (s *Service) DeleteChatUser(ctx context.Context, chatID uuid.UUID, userID uuid.UUID, requesterID uuid.UUID) error {

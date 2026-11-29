@@ -82,7 +82,7 @@ func New(cfg *config.Config) (*App, error) {
 	eventConsumer, err := eventbus.NewConsumer(cfg, userLoginCache)
 
 	var (
-		userService    = userservice.New(userRepo, dispatcher, ssoClient, userLoginCache)
+		userService    = userservice.New(userRepo, chatRepo, dispatcher, ssoClient, userLoginCache)
 		chatService    = chatservice.New(chatRepo, userService, dispatcher)
 		messageService = messageservice.New(messageRepo, chatService, userService, dispatcher, 4096)
 	)
