@@ -5,12 +5,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/domain/event"
-	"github.com/kkonst40/chat-service/internal/hub"
 )
 
 type Dispatcher struct {
-	WsHub    *hub.Hub
-	userRepo UserRepository
+	broadcaster Broadcaster
+	userRepo    UserRepository
+}
+
+type Broadcaster interface {
+	BroadcastToUsers(userIDs []uuid.UUID, e event.Event)
 }
 
 type UserRepository interface {
@@ -18,12 +21,12 @@ type UserRepository interface {
 }
 
 func New(
-	wsHub *hub.Hub,
+	broadcaster Broadcaster,
 	userRepo UserRepository,
 ) *Dispatcher {
 	return &Dispatcher{
-		WsHub:    wsHub,
-		userRepo: userRepo,
+		broadcaster: broadcaster,
+		userRepo:    userRepo,
 	}
 }
 
@@ -32,5 +35,5 @@ func (d *Dispatcher) Publish(e event.Event, userIDs ...uuid.UUID) {
 		userIDs, _ = d.userRepo.GetChatUserIDs(context.TODO(), e.ChatID)
 	}
 
-	d.WsHub.BroadcastToUsers(userIDs, e)
+	d.broadcaster.BroadcastToUsers(userIDs, e)
 }

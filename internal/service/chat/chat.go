@@ -12,6 +12,7 @@ import (
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
 	"github.com/kkonst40/chat-service/internal/repository"
+	"github.com/kkonst40/chat-service/internal/service/audit"
 )
 
 type Service struct {
@@ -32,12 +33,12 @@ type ChatRepository interface {
 }
 
 type UserService interface {
+	GetChatUser(ctx context.Context, chatID uuid.UUID, userID uuid.UUID) (model.User, error)
 	GetChatUserIDs(ctx context.Context, chatID uuid.UUID) ([]uuid.UUID, error)
 	GetUserIDs(ctx context.Context, userLogins []string) (map[string]uuid.UUID, error)
 	GetUserLogins(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]string, error)
 	GetPersonalChatsInterlocutors(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
 	AddChatUsers(ctx context.Context, chatID uuid.UUID, userNames []string, requesterID uuid.UUID) error
-	HasPermission(ctx context.Context, chatID uuid.UUID, requesterID uuid.UUID, role model.Role) bool
 }
 
 type Dispatcher interface {
@@ -144,12 +145,17 @@ func (s *Service) CreateGroupChat(ctx context.Context, name string, userNames []
 	}
 	slog.DebugContext(ctx, "chat created")
 
-	err = s.userService.AddChatUsers(ctx, chat.ID, userNames, requesterID)
-	if err != nil {
-		return model.Chat{}, fmt.Errorf("add users to new chat: %w", err)
-	}
-	slog.DebugContext(ctx, "chat users added")
+	audit.Success(
+		ctx,
+		"chat.created",
+		"actor_id", requesterID,
+		"chat_id", chat.ID,
+		"target_ids", userIDs,
+	)
 
+	// The repository already inserted the creator and all initial participants.
+	// Calling AddChatUsers here would re-run its authorization/limit checks after
+	// the chat was committed and could turn a successful creation into an error.
 	s.dispatcher.Publish(event.Event{
 		Type:   event.CreateChat,
 		ChatID: newID,
@@ -162,7 +168,7 @@ func (s *Service) CreateGroupChat(ctx context.Context, name string, userNames []
 }
 
 func (s *Service) CreatePersonalChat(ctx context.Context, userID1 uuid.UUID, userName2 string) (model.Chat, error) {
-	slog.DebugContext(ctx, "chatService.CreatePersonalChat", "user1", userID1, "user2", userName2)
+	slog.DebugContext(ctx, "chatService.CreatePersonalChat", "user_id", userID1)
 
 	newID, err := uuid.NewV7()
 	if err != nil {
@@ -192,6 +198,14 @@ func (s *Service) CreatePersonalChat(ctx context.Context, userID1 uuid.UUID, use
 	}
 	slog.DebugContext(ctx, "personal chat created")
 
+	audit.Success(
+		ctx,
+		"chat.created",
+		"actor_id", userID1,
+		"chat_id", chat.ID,
+		"target_id", userID2,
+	)
+
 	s.dispatcher.Publish(event.Event{
 		Type:   event.CreateChat,
 		ChatID: newID,
@@ -206,13 +220,8 @@ func (s *Service) CreatePersonalChat(ctx context.Context, userID1 uuid.UUID, use
 func (s *Service) UpdateChatName(ctx context.Context, chatID uuid.UUID, name string, requesterID uuid.UUID) error {
 	slog.DebugContext(ctx, "chatService.UpdateChatName", "chatID", chatID)
 
-	if !s.userService.HasPermission(ctx, chatID, requesterID, model.Admin) {
-		return fmt.Errorf(
-			"%w: user %v has no permission to update chat %v name",
-			errs.ErrForbidden,
-			requesterID,
-			chatID,
-		)
+	if err := s.authorizeChat(ctx, chatID, requesterID, model.Admin); err != nil {
+		return err
 	}
 
 	err := s.chatRepository.UpdateChatName(ctx, chatID, name)
@@ -223,6 +232,14 @@ func (s *Service) UpdateChatName(ctx context.Context, chatID uuid.UUID, name str
 		return fmt.Errorf("update chat %v name: %w", chatID, err)
 	}
 	slog.DebugContext(ctx, "chat name updated")
+
+	audit.Success(
+		ctx,
+		"chat.renamed",
+		"actor_id", requesterID,
+		"chat_id", chatID,
+		"target_id", chatID,
+	)
 
 	s.dispatcher.Publish(event.Event{
 		Type:   event.UpdateChat,
@@ -238,13 +255,8 @@ func (s *Service) UpdateChatName(ctx context.Context, chatID uuid.UUID, name str
 func (s *Service) DeleteChat(ctx context.Context, chatID uuid.UUID, requesterID uuid.UUID) error {
 	slog.DebugContext(ctx, "chatService.DeleteChat", "chatID", chatID)
 
-	if !s.userService.HasPermission(ctx, chatID, requesterID, model.Owner) {
-		return fmt.Errorf(
-			"%w: user %v has no permission to delete chat %v",
-			errs.ErrForbidden,
-			requesterID,
-			chatID,
-		)
+	if err := s.authorizeChat(ctx, chatID, requesterID, model.Owner); err != nil {
+		return err
 	}
 
 	userIDs, err := s.userService.GetChatUserIDs(ctx, chatID)
@@ -258,11 +270,53 @@ func (s *Service) DeleteChat(ctx context.Context, chatID uuid.UUID, requesterID 
 	}
 	slog.DebugContext(ctx, "chat deleted")
 
+	audit.Success(
+		ctx,
+		"chat.deleted",
+		"actor_id", requesterID,
+		"chat_id", chatID,
+		"target_ids", userIDs,
+	)
+
 	s.dispatcher.Publish(event.Event{
 		Type:    event.DeleteChat,
 		ChatID:  chatID,
 		Payload: event.DeleteChatEvent{},
 	}, userIDs...)
+
+	return nil
+}
+
+func (s *Service) authorizeChat(ctx context.Context, chatID, requesterID uuid.UUID, minRole model.Role) error {
+	if _, err := s.chatRepository.GetChat(ctx, chatID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return fmt.Errorf("%w: ID %v", errs.ErrChatNotFound, chatID)
+		}
+		return fmt.Errorf("get chat %v: %w", chatID, err)
+	}
+
+	requester, err := s.userService.GetChatUser(ctx, chatID, requesterID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			// Do not reveal whether the chat exists to a non-member.
+			return fmt.Errorf(
+				"%w: user %v is not in chat %v",
+				errs.ErrChatNotFound,
+				requesterID,
+				chatID,
+			)
+		}
+		return fmt.Errorf("get chat %v user %v: %w", chatID, requesterID, err)
+	}
+
+	if model.UserPriority[requester.Role] < model.UserPriority[minRole] {
+		return fmt.Errorf(
+			"%w: user %v has no permission in chat %v",
+			errs.ErrForbidden,
+			requesterID,
+			chatID,
+		)
+	}
 
 	return nil
 }

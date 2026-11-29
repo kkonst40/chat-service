@@ -3,9 +3,12 @@ package app
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -82,7 +85,7 @@ func New(cfg *config.Config) (*App, error) {
 	eventConsumer, err := eventbus.NewConsumer(cfg, userLoginCache)
 
 	var (
-		userService    = userservice.New(userRepo, dispatcher, ssoClient, userLoginCache)
+		userService    = userservice.New(userRepo, chatRepo, dispatcher, ssoClient, userLoginCache)
 		chatService    = chatservice.New(chatRepo, userService, dispatcher)
 		messageService = messageservice.New(messageRepo, chatService, userService, dispatcher, 4096)
 	)
@@ -133,11 +136,11 @@ func (a *App) Run(ctx context.Context) error {
 
 func (a *App) Shutdown(ctx context.Context) {
 	if err := a.server.Shutdown(ctx); err != nil {
-		slog.Error("Server forced to shutdown", "error", err.Error())
+		slog.Error("server_shutdown_failed", "error", err)
 	}
 
 	if err := a.db.Close(); err != nil {
-		slog.Error("DB close error", "error", err.Error())
+		slog.Error("database_close_failed", "error", err)
 	}
 }
 
@@ -147,7 +150,7 @@ func SetupDB(user, pwd, host, port, dbName string) (*sql.DB, error) {
 
 	db, err := sql.Open("pgx", dbUrl)
 	if err != nil {
-		return nil, fmt.Errorf("error creating db object: %w", err)
+		return nil, fmt.Errorf("create database client: %w", sanitizeConnectionError(err, pwd))
 	}
 
 	db.SetMaxOpenConns(25)
@@ -155,7 +158,13 @@ func SetupDB(user, pwd, host, port, dbName string) (*sql.DB, error) {
 	db.SetConnMaxLifetime(5 * time.Minute)
 
 	if err := db.Ping(); err != nil {
-		return nil, fmt.Errorf("failed to connect to the database: %w", err)
+		return nil, fmt.Errorf(
+			"connect to database %s:%s/%s: %w",
+			host,
+			port,
+			dbName,
+			sanitizeConnectionError(err, pwd),
+		)
 	}
 
 	return db, nil
@@ -168,8 +177,53 @@ func SetupRedis(host, port, password string, db int) (*redis.Client, error) {
 		DB:       db,
 	})
 	if err := client.Ping(context.Background()).Err(); err != nil {
-		return nil, fmt.Errorf("failed to connect to the Redis: %w", err)
+		return nil, fmt.Errorf(
+			"connect to redis %s:%s: %w",
+			host,
+			port,
+			sanitizeConnectionError(err, password),
+		)
 	}
 
 	return client, nil
+}
+
+func sanitizeConnectionError(err error, secret string) error {
+	if err == nil {
+		return nil
+	}
+
+	message := err.Error()
+	for _, secretVariant := range secretVariants(secret) {
+		message = strings.ReplaceAll(message, secretVariant, "[REDACTED]")
+	}
+
+	return errors.New(message)
+}
+
+func secretVariants(secret string) []string {
+	if secret == "" {
+		return nil
+	}
+
+	variants := []string{
+		secret,
+		url.QueryEscape(secret),
+		url.PathEscape(secret),
+	}
+
+	unique := make([]string, 0, len(variants))
+	seen := make(map[string]struct{}, len(variants))
+	for _, variant := range variants {
+		if variant == "" {
+			continue
+		}
+		if _, ok := seen[variant]; ok {
+			continue
+		}
+		seen[variant] = struct{}{}
+		unique = append(unique, variant)
+	}
+
+	return unique
 }

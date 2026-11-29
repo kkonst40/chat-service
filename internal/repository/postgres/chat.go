@@ -222,7 +222,7 @@ func (r *ChatRepository) UpdateChatName(ctx context.Context, chatID uuid.UUID, n
 		WHERE id = $2
 	`
 
-	slog.DebugContext(ctx, "updating name of the chat in DB", "chatID", chatID, "new_name", name)
+	slog.DebugContext(ctx, "updating chat name in DB", "chat_id", chatID)
 
 	res, err := r.db.ExecContext(ctx, query, name, chatID)
 	if err != nil {

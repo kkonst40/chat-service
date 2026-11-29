@@ -2,6 +2,7 @@ package hub
 
 import (
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -16,9 +17,10 @@ const (
 )
 
 type UserConn struct {
-	conn *websocket.Conn
-	send chan event.Event
-	done chan struct{}
+	conn     *websocket.Conn
+	send     chan event.Event
+	done     chan struct{}
+	doneOnce sync.Once
 }
 
 func NewUserConn(conn *websocket.Conn) *UserConn {
@@ -27,6 +29,12 @@ func NewUserConn(conn *websocket.Conn) *UserConn {
 		send: make(chan event.Event, sendChanBufferSize),
 		done: make(chan struct{}),
 	}
+}
+
+func (u *UserConn) closeDone() {
+	u.doneOnce.Do(func() {
+		close(u.done)
+	})
 }
 
 func (u *UserConn) writeToConn() {

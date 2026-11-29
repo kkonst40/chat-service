@@ -1,11 +1,11 @@
 package middleware
 
 import (
-	"log/slog"
 	"net/http"
 
 	"github.com/kkonst40/chat-service/internal/api/handler"
 	"github.com/kkonst40/chat-service/internal/api/limit/ratelimiter"
+	"github.com/kkonst40/chat-service/internal/api/requestinfo"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 )
 
@@ -14,10 +14,13 @@ func LimitRate(limiter *ratelimiter.IPRateLimiter) Middleware {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ip := handler.GetRealIP(r)
 			if !limiter.GetLimiter(ip).Allow() {
+				if info := requestinfo.FromContext(r.Context()); info != nil {
+					info.SetRateLimit(handler.GetRemoteIP(r), limiter.Limit())
+				}
 				handler.WriteError(r.Context(), w, errs.ErrTooManyRequests)
 				return
 			}
-			slog.InfoContext(r.Context(), "", "client IP", ip)
+
 			next.ServeHTTP(w, r)
 		})
 	}

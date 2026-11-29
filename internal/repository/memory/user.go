@@ -91,8 +91,30 @@ func (r *UserRepository) DeleteChatUser(ctx context.Context, chatID uuid.UUID, u
 	r.db.mu.Lock()
 	defer r.db.mu.Unlock()
 
-	key := key{UserID: userID, ChatID: chatID}
-	delete(r.db.users, key)
+	chat, ok := r.db.chats[chatID]
+	if !ok {
+		return repository.ErrNotFound
+	}
+
+	chatUserKey := key{UserID: userID, ChatID: chatID}
+	user, ok := r.db.users[chatUserKey]
+	if !ok {
+		return repository.ErrNotFound
+	}
+
+	if chat.IsGroup && user.Role == model.Owner {
+		owners := 0
+		for userKey, chatUser := range r.db.users {
+			if userKey.ChatID == chatID && chatUser.Role == model.Owner {
+				owners++
+			}
+		}
+		if owners <= 1 {
+			return repository.ErrLastOwner
+		}
+	}
+
+	delete(r.db.users, chatUserKey)
 
 	return nil
 }

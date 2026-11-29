@@ -109,7 +109,7 @@ func (h *Handler) CreateMessage(w http.ResponseWriter, r *http.Request) {
 
 	var req dto.CreateMessageRequest
 	if err := handler.BindJSON(r, &req, h.validate); err != nil {
-		handler.WriteError(ctx, w, err)
+		handler.WriteError(ctx, w, handler.HandleValidationErr(err))
 		return
 	}
 
@@ -133,7 +133,7 @@ func (h *Handler) UpdateMessage(w http.ResponseWriter, r *http.Request) {
 
 	var req dto.UpdateMessageRequest
 	if err := handler.BindJSON(r, &req, h.validate); err != nil {
-		handler.WriteError(ctx, w, err)
+		handler.WriteError(ctx, w, handler.HandleValidationErr(err))
 		return
 	}
 

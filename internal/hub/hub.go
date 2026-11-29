@@ -59,7 +59,7 @@ func (h *Hub) BroadcastToUsers(userIDs []uuid.UUID, e event.Event) {
 			select {
 			case userConn.send <- e:
 			default:
-				close(userConn.done)
+				userConn.closeDone()
 			}
 		}
 	}

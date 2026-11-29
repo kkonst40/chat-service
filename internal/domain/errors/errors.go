@@ -13,6 +13,7 @@ var (
 	ErrMsgNotFound     = errors.New("message not found")
 	ErrInvalidRequest  = errors.New("invalid request")
 	ErrForbidden       = errors.New("access forbidden")
+	ErrConflict        = errors.New("conflict")
 	ErrUnauthorized    = errors.New("unauthorized")
 	ErrDatabase        = errors.New("DB error")
 	ErrExternalService = errors.New("external service error")
@@ -58,6 +59,10 @@ func MapError(err error) (int, ErrResp) {
 	case errors.Is(err, ErrForbidden):
 		statusCode = http.StatusForbidden
 		msg = "Access denied"
+
+	case errors.Is(err, ErrConflict):
+		statusCode = http.StatusConflict
+		msg = err.Error()
 
 	case errors.Is(err, ErrUnauthorized):
 		statusCode = http.StatusUnauthorized

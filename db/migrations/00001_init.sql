@@ -1,3 +1,4 @@
+-- +goose Up
 CREATE TYPE user_role AS ENUM ('common', 'admin', 'owner');
 
 CREATE TABLE chats (
@@ -45,3 +46,9 @@ CREATE INDEX idx_messages_user_chat ON messages(user_id, chat_id);
 CREATE INDEX idx_messages_created_at ON messages(created_at);
 
 CREATE INDEX idx_chats_last_action ON chats(last_message_at DESC);
+
+-- +goose Down
+DROP TABLE IF EXISTS messages;
+DROP TABLE IF EXISTS users;
+DROP TABLE IF EXISTS chats;
+DROP TYPE IF EXISTS user_role;

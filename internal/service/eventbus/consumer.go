@@ -61,11 +61,23 @@ func (c *Consumer) Run(ctx context.Context) {
 		iter := fetches.RecordIter()
 		for !iter.Done() {
 			record := iter.Next()
-			slog.Debug("Kafka message", "partition", record.Partition, "key", string(record.Key), "value", string(record.Value))
+			slog.Debug(
+				"kafka_record",
+				"topic", record.Topic,
+				"partition", record.Partition,
+				"offset", record.Offset,
+				"value_bytes", len(record.Value),
+			)
 
 			err := c.handleMessage(record.Value)
 			if err != nil {
-				slog.Error("Handling message from Kafka", "key", string(record.Key), "error", err.Error())
+				slog.Error(
+					"kafka_message_failed",
+					"topic", record.Topic,
+					"partition", record.Partition,
+					"offset", record.Offset,
+					"error", err,
+				)
 				continue
 			}
 
@@ -79,7 +91,7 @@ func (c *Consumer) Run(ctx context.Context) {
 func (c *Consumer) handleMessage(data []byte) error {
 	var event eventMessage
 	if err := json.Unmarshal(data, &event); err != nil {
-		slog.Error("event message unmarshaling", "error", err.Error())
+		slog.Error("event_message_unmarshal_failed", "error", err)
 		return err
 	}
 
