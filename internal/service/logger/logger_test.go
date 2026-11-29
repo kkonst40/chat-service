@@ -67,6 +67,30 @@ func TestNewRejectsUnknownEnvironment(t *testing.T) {
 	}
 }
 
+func TestNewRejectsNilWriter(t *testing.T) {
+	if _, err := New("prod", nil); err == nil {
+		t.Fatal("expected an error for nil writer")
+	}
+}
+
+func TestNewDevWritesText(t *testing.T) {
+	var buf bytes.Buffer
+
+	log, err := New("dev", &buf)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	log.Info("hello", "answer", 42)
+
+	output := buf.String()
+	if !strings.Contains(output, "service=chat-service") {
+		t.Fatalf("dev output does not contain service attribute: %s", output)
+	}
+	if strings.HasPrefix(strings.TrimSpace(output), "{") {
+		t.Fatalf("dev output looks like JSON: %s", output)
+	}
+}
+
 func TestContextHandlerPreservesRequestIDWithAttrsAndGroup(t *testing.T) {
 	var buf bytes.Buffer
 
