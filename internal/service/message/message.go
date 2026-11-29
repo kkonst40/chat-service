@@ -39,7 +39,6 @@ type ChatService interface {
 }
 
 type UserService interface {
-	UserInChat(ctx context.Context, chatID uuid.UUID, userID uuid.UUID) bool
 	GetChatUser(ctx context.Context, chatID uuid.UUID, userID uuid.UUID) (model.User, error)
 	GetUserLogins(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]string, error)
 }
@@ -72,13 +71,12 @@ func (s *Service) GetChatMessages(ctx context.Context, chatID uuid.UUID, from uu
 			chatID,
 		)
 	}
-	if !s.userService.UserInChat(ctx, chatID, requesterID) {
-		return nil, fmt.Errorf(
-			"%w: user %v is not in chat %v",
-			errs.ErrForbidden,
-			requesterID,
-			chatID,
-		)
+	if _, err := s.userService.GetChatUser(ctx, chatID, requesterID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			// Do not reveal whether the chat exists to a non-member.
+			return nil, fmt.Errorf("%w: chat %v", errs.ErrChatNotFound, chatID)
+		}
+		return nil, fmt.Errorf("get requester %v in chat %v: %w", requesterID, chatID, err)
 	}
 
 	messages, err := s.messageRepository.GetChatMessages(ctx, chatID, from, count)
@@ -106,6 +104,18 @@ func (s *Service) GetChatMessages(ctx context.Context, chatID uuid.UUID, from uu
 
 func (s *Service) CreateMessage(ctx context.Context, userID, chatID uuid.UUID, text string) (*model.Message, error) {
 	slog.DebugContext(ctx, "messageService.CreateMessage", "chatID", chatID)
+
+	if !s.chatService.ChatExists(ctx, chatID) {
+		return nil, fmt.Errorf("%w: chat %v", errs.ErrChatNotFound, chatID)
+	}
+
+	if _, err := s.userService.GetChatUser(ctx, chatID, userID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			// Do not reveal whether the chat exists to a non-member.
+			return nil, fmt.Errorf("%w: chat %v", errs.ErrChatNotFound, chatID)
+		}
+		return nil, fmt.Errorf("get user %v in chat %v: %w", userID, chatID, err)
+	}
 
 	newID, err := uuid.NewV7()
 	if err != nil {
@@ -219,16 +229,24 @@ func (s *Service) DeleteMessage(ctx context.Context, msgID uuid.UUID, requesterI
 		return nil
 	}
 
-	sender, err := s.userService.GetChatUser(ctx, msg.ChatID, msg.UserID)
-	if err != nil {
-		return fmt.Errorf("get user %v to delete his message: %w", msg.UserID, err)
-	}
 	requester, err := s.userService.GetChatUser(ctx, msg.ChatID, requesterID)
 	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			// Do not reveal whether the chat exists to a non-member.
+			return fmt.Errorf("%w: chat %v", errs.ErrChatNotFound, msg.ChatID)
+		}
 		return fmt.Errorf("get requester %v to delete message: %w", requesterID, err)
 	}
 
-	if !(model.UserPriority[requester.Role] > model.UserPriority[sender.Role]) {
+	sender, err := s.userService.GetChatUser(ctx, msg.ChatID, msg.UserID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return fmt.Errorf("%w: user ID %v", errs.ErrUserNotFound, msg.UserID)
+		}
+		return fmt.Errorf("get user %v to delete his message: %w", msg.UserID, err)
+	}
+
+	if model.UserPriority[requester.Role] <= model.UserPriority[sender.Role] {
 		return fmt.Errorf(
 			"%w: user %v has no permission to delete message %v",
 			errs.ErrForbidden,

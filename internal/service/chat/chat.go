@@ -32,12 +32,12 @@ type ChatRepository interface {
 }
 
 type UserService interface {
+	GetChatUser(ctx context.Context, chatID uuid.UUID, userID uuid.UUID) (model.User, error)
 	GetChatUserIDs(ctx context.Context, chatID uuid.UUID) ([]uuid.UUID, error)
 	GetUserIDs(ctx context.Context, userLogins []string) (map[string]uuid.UUID, error)
 	GetUserLogins(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]string, error)
 	GetPersonalChatsInterlocutors(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
 	AddChatUsers(ctx context.Context, chatID uuid.UUID, userNames []string, requesterID uuid.UUID) error
-	HasPermission(ctx context.Context, chatID uuid.UUID, requesterID uuid.UUID, role model.Role) bool
 }
 
 type Dispatcher interface {
@@ -203,13 +203,8 @@ func (s *Service) CreatePersonalChat(ctx context.Context, userID1 uuid.UUID, use
 func (s *Service) UpdateChatName(ctx context.Context, chatID uuid.UUID, name string, requesterID uuid.UUID) error {
 	slog.DebugContext(ctx, "chatService.UpdateChatName", "chatID", chatID)
 
-	if !s.userService.HasPermission(ctx, chatID, requesterID, model.Admin) {
-		return fmt.Errorf(
-			"%w: user %v has no permission to update chat %v name",
-			errs.ErrForbidden,
-			requesterID,
-			chatID,
-		)
+	if err := s.authorizeChat(ctx, chatID, requesterID, model.Admin); err != nil {
+		return err
 	}
 
 	err := s.chatRepository.UpdateChatName(ctx, chatID, name)
@@ -235,13 +230,8 @@ func (s *Service) UpdateChatName(ctx context.Context, chatID uuid.UUID, name str
 func (s *Service) DeleteChat(ctx context.Context, chatID uuid.UUID, requesterID uuid.UUID) error {
 	slog.DebugContext(ctx, "chatService.DeleteChat", "chatID", chatID)
 
-	if !s.userService.HasPermission(ctx, chatID, requesterID, model.Owner) {
-		return fmt.Errorf(
-			"%w: user %v has no permission to delete chat %v",
-			errs.ErrForbidden,
-			requesterID,
-			chatID,
-		)
+	if err := s.authorizeChat(ctx, chatID, requesterID, model.Owner); err != nil {
+		return err
 	}
 
 	userIDs, err := s.userService.GetChatUserIDs(ctx, chatID)
@@ -260,6 +250,40 @@ func (s *Service) DeleteChat(ctx context.Context, chatID uuid.UUID, requesterID 
 		ChatID:  chatID,
 		Payload: event.DeleteChatEvent{},
 	}, userIDs...)
+
+	return nil
+}
+
+func (s *Service) authorizeChat(ctx context.Context, chatID, requesterID uuid.UUID, minRole model.Role) error {
+	if _, err := s.chatRepository.GetChat(ctx, chatID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return fmt.Errorf("%w: ID %v", errs.ErrChatNotFound, chatID)
+		}
+		return fmt.Errorf("get chat %v: %w", chatID, err)
+	}
+
+	requester, err := s.userService.GetChatUser(ctx, chatID, requesterID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			// Do not reveal whether the chat exists to a non-member.
+			return fmt.Errorf(
+				"%w: user %v is not in chat %v",
+				errs.ErrChatNotFound,
+				requesterID,
+				chatID,
+			)
+		}
+		return fmt.Errorf("get chat %v user %v: %w", chatID, requesterID, err)
+	}
+
+	if model.UserPriority[requester.Role] < model.UserPriority[minRole] {
+		return fmt.Errorf(
+			"%w: user %v has no permission in chat %v",
+			errs.ErrForbidden,
+			requesterID,
+			chatID,
+		)
+	}
 
 	return nil
 }

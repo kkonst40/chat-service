@@ -434,6 +434,49 @@ func containsID(ids []uuid.UUID, target uuid.UUID) bool {
 	return false
 }
 
+func TestGetChatUsersAccess(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000130")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000131")
+	otherID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000132")
+
+	t.Run("missing chat", func(t *testing.T) {
+		service := New(newFakeUserRepository(), newFakeChatRepository(), &fakeDispatcher{}, newFakeSSOClient(nil), nil)
+
+		_, err := service.GetChatUsers(context.Background(), chatID, requesterID)
+		if !errors.Is(err, errs.ErrChatNotFound) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
+		}
+	})
+
+	t.Run("non-member", func(t *testing.T) {
+		chat := model.Chat{ID: chatID, IsGroup: true}
+		users := []model.User{{ID: otherID, ChatID: chatID, Role: model.Common}}
+		service, _, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
+
+		_, err := service.GetChatUsers(context.Background(), chatID, requesterID)
+		if !errors.Is(err, errs.ErrChatNotFound) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
+		}
+	})
+
+	t.Run("member", func(t *testing.T) {
+		chat := model.Chat{ID: chatID, IsGroup: true}
+		users := []model.User{
+			{ID: requesterID, ChatID: chatID, Role: model.Common},
+			{ID: otherID, ChatID: chatID, Role: model.Admin},
+		}
+		service, _, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
+
+		result, err := service.GetChatUsers(context.Background(), chatID, requesterID)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(result) != 2 {
+			t.Fatalf("got %d users, want 2", len(result))
+		}
+	})
+}
+
 func TestAddChatUsersPermissionMatrix(t *testing.T) {
 	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000010")
 	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000011")

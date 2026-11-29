@@ -106,7 +106,7 @@ func (h *Handler) CreateGroupChat(w http.ResponseWriter, r *http.Request) {
 
 	var req dto.CreateGroupChatRequest
 	if err := handler.BindJSON(r, &req, h.validate); err != nil {
-		handler.WriteError(ctx, w, err)
+		handler.WriteError(ctx, w, handler.HandleValidationErr(err))
 		return
 	}
 
@@ -129,7 +129,7 @@ func (h *Handler) CreatePersonalChat(w http.ResponseWriter, r *http.Request) {
 
 	var req dto.CreatePersonalChatRequest
 	if err := handler.BindJSON(r, &req, h.validate); err != nil {
-		handler.WriteError(ctx, w, err)
+		handler.WriteError(ctx, w, handler.HandleValidationErr(err))
 		return
 	}
 

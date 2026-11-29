@@ -82,13 +82,24 @@ func (s *Service) GetChatUser(ctx context.Context, chatID, userID uuid.UUID) (mo
 func (s *Service) GetChatUsers(ctx context.Context, chatID uuid.UUID, requesterID uuid.UUID) ([]model.User, error) {
 	slog.DebugContext(ctx, "userService.GetChatUsers", "chatID", chatID)
 
-	if !s.UserInChat(ctx, chatID, requesterID) {
-		return nil, fmt.Errorf(
-			"%w: user %v is not in chat %v",
-			errs.ErrForbidden,
-			requesterID,
-			chatID,
-		)
+	if _, err := s.chatRepository.GetChat(ctx, chatID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, fmt.Errorf("%w: ID %v", errs.ErrChatNotFound, chatID)
+		}
+		return nil, fmt.Errorf("get chat %v: %w", chatID, err)
+	}
+
+	if _, err := s.userRepository.GetChatUser(ctx, chatID, requesterID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			// Do not reveal whether the chat exists to a non-member.
+			return nil, fmt.Errorf(
+				"%w: user %v is not in chat %v",
+				errs.ErrChatNotFound,
+				requesterID,
+				chatID,
+			)
+		}
+		return nil, fmt.Errorf("get requester %v in chat %v: %w", requesterID, chatID, err)
 	}
 
 	user, err := s.userRepository.GetChatUsers(ctx, chatID)

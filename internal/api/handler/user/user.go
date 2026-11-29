@@ -79,7 +79,7 @@ func (h *Handler) AddChatUsers(w http.ResponseWriter, r *http.Request) {
 
 	var req dto.AddChatUsersRequest
 	if err := handler.BindJSON(r, &req, h.validate); err != nil {
-		handler.WriteError(ctx, w, err)
+		handler.WriteError(ctx, w, handler.HandleValidationErr(err))
 		return
 	}
 
@@ -110,7 +110,7 @@ func (h *Handler) UpdateChatUserRole(w http.ResponseWriter, r *http.Request) {
 
 	var req dto.UpdateChatUserRoleRequest
 	if err := handler.BindJSON(r, &req, h.validate); err != nil {
-		handler.WriteError(ctx, w, err)
+		handler.WriteError(ctx, w, handler.HandleValidationErr(err))
 		return
 	}
 
