@@ -4,23 +4,18 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestSanitizeConnectionError(t *testing.T) {
 	err := errors.New("connection failed for postgres://user:super-secret@db:5432/chat")
 	sanitized := sanitizeConnectionError(err, "super-secret")
 
-	if strings.Contains(sanitized.Error(), "super-secret") {
-		t.Fatalf("sanitized error contains secret: %s", sanitized.Error())
-	}
-	if !strings.Contains(sanitized.Error(), "[REDACTED]") {
-		t.Fatalf("sanitized error does not contain redaction marker: %s", sanitized.Error())
-	}
-	if !strings.Contains(sanitized.Error(), "postgres://user:") {
-		t.Fatalf("sanitized error lost useful context: %s", sanitized.Error())
-	}
+	require.NotContains(t, sanitized.Error(), "super-secret")
+	require.Contains(t, sanitized.Error(), "[REDACTED]")
+	require.Contains(t, sanitized.Error(), "postgres://user:")
 }
 
 func TestSanitizeConnectionErrorEncodedVariants(t *testing.T) {
@@ -38,20 +33,12 @@ func TestSanitizeConnectionErrorEncodedVariants(t *testing.T) {
 		url.QueryEscape(secret),
 		url.PathEscape(secret),
 	} {
-		if strings.Contains(sanitized.Error(), leak) {
-			t.Fatalf("sanitized error contains secret variant %q: %s", leak, sanitized.Error())
-		}
+		require.NotContains(t, sanitized.Error(), leak)
 	}
-	if !strings.Contains(sanitized.Error(), "[REDACTED]") {
-		t.Fatalf("sanitized error does not contain redaction marker: %s", sanitized.Error())
-	}
-	if !strings.Contains(sanitized.Error(), "raw=") {
-		t.Fatalf("sanitized error lost useful context: %s", sanitized.Error())
-	}
+	require.Contains(t, sanitized.Error(), "[REDACTED]")
+	require.Contains(t, sanitized.Error(), "raw=")
 }
 
 func TestSanitizeConnectionErrorNil(t *testing.T) {
-	if err := sanitizeConnectionError(nil, "secret"); err != nil {
-		t.Fatalf("error = %v, want nil", err)
-	}
+	require.NoError(t, sanitizeConnectionError(nil, "secret"))
 }

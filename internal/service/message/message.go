@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
@@ -143,10 +143,7 @@ func (s *Service) CreateMessage(ctx context.Context, userID, chatID uuid.UUID, t
 		}
 	}
 
-	newID, err := uuid.NewV7()
-	if err != nil {
-		return nil, fmt.Errorf("%w: generating uuid: %w", errs.ErrInternal, err)
-	}
+	newID := uuid.NewV7()
 
 	msg := &model.Message{
 		ID:               newID,
@@ -212,10 +209,7 @@ func (s *Service) ForwardMessage(ctx context.Context, requesterID, targetChatID,
 		UserName: nameMap[forwardedFromUserID],
 	}
 
-	newID, err := uuid.NewV7()
-	if err != nil {
-		return nil, fmt.Errorf("%w: generating uuid: %w", errs.ErrInternal, err)
-	}
+	newID := uuid.NewV7()
 
 	msg := &model.Message{
 		ID:            newID,

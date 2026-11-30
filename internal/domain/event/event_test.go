@@ -2,8 +2,9 @@ package event_test
 
 import (
 	"encoding/json"
-	"reflect"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/testutil"
@@ -23,9 +24,7 @@ func TestEventTypeContract(t *testing.T) {
 	}
 
 	for eventType, value := range expected {
-		if string(eventType) != value {
-			t.Fatalf("event type %q = %q, want %q", eventType, eventType, value)
-		}
+		require.Equal(t, value, string(eventType))
 	}
 }
 
@@ -126,17 +125,11 @@ func TestEventPayloadJSONContract(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			data, err := json.Marshal(tt.payload)
-			if err != nil {
-				t.Fatalf("marshal: %v", err)
-			}
+			require.NoError(t, err)
 
 			var got map[string]any
-			if err := json.Unmarshal(data, &got); err != nil {
-				t.Fatalf("unmarshal: %v", err)
-			}
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Fatalf("payload = %#v, want %#v", got, tt.want)
-			}
+			require.NoError(t, json.Unmarshal(data, &got))
+			require.Equal(t, tt.want, got)
 		})
 	}
 }
@@ -147,41 +140,25 @@ func TestEventWrapperJSONContract(t *testing.T) {
 	e := testutil.NewEvent(event.DeleteMsg, chatID, payload)
 
 	data, err := json.Marshal(e)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	require.NoError(t, err)
 
 	var got map[string]any
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	require.NoError(t, json.Unmarshal(data, &got))
 
-	if got["type"] != string(event.DeleteMsg) {
-		t.Fatalf("type = %v, want %s", got["type"], event.DeleteMsg)
-	}
-	if got["chatId"] != chatID.String() {
-		t.Fatalf("chatId = %v, want %s", got["chatId"], chatID)
-	}
+	require.Equal(t, string(event.DeleteMsg), got["type"])
+	require.Equal(t, chatID.String(), got["chatId"])
+
 	payloadMap, ok := got["payload"].(map[string]any)
-	if !ok {
-		t.Fatalf("payload = %T, want object", got["payload"])
-	}
-	if payloadMap["msgId"] != testutil.MessageID.String() {
-		t.Fatalf("payload.msgId = %v, want %s", payloadMap["msgId"], testutil.MessageID)
-	}
+	require.True(t, ok, "payload = %T, want object", got["payload"])
+	require.Equal(t, testutil.MessageID.String(), payloadMap["msgId"])
 }
 
 func TestEventUnmarshalKeepsOpaquePayload(t *testing.T) {
 	raw := `{"type":"UPDATE_MESSAGE","chatId":"` + testutil.ChatID.String() + `","payload":{"msgId":"` + testutil.MessageID.String() + `"}}`
 
 	var e event.Event
-	if err := json.Unmarshal([]byte(raw), &e); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if e.Type != event.UpdateMsg || e.ChatID != testutil.ChatID {
-		t.Fatalf("event = %#v", e)
-	}
-	if _, ok := e.Payload.(map[string]any); !ok {
-		t.Fatalf("payload = %T, want map", e.Payload)
-	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &e))
+	require.Equal(t, event.UpdateMsg, e.Type)
+	require.Equal(t, testutil.ChatID, e.ChatID)
+	require.IsType(t, map[string]any{}, e.Payload)
 }

@@ -4,40 +4,28 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestAcquireReleaseAndMaxPerIP(t *testing.T) {
 	tracker := New(2)
 	ip := "192.0.2.10"
 
-	if !tracker.Acquire(ip) {
-		t.Fatal("first acquisition failed")
-	}
-	if !tracker.Acquire(ip) {
-		t.Fatal("second acquisition failed")
-	}
-	if tracker.Acquire(ip) {
-		t.Fatal("acquisition above max must fail")
-	}
+	require.True(t, tracker.Acquire(ip), "first acquisition failed")
+	require.True(t, tracker.Acquire(ip), "second acquisition failed")
+	require.False(t, tracker.Acquire(ip), "acquisition above max must fail")
 
 	tracker.Release(ip)
-	if !tracker.Acquire(ip) {
-		t.Fatal("acquisition after release must succeed")
-	}
+	require.True(t, tracker.Acquire(ip), "acquisition after release must succeed")
 }
 
 func TestAcquireIsPerIP(t *testing.T) {
 	tracker := New(1)
 
-	if !tracker.Acquire("192.0.2.10") {
-		t.Fatal("first IP acquisition failed")
-	}
-	if tracker.Acquire("192.0.2.10") {
-		t.Fatal("second acquisition for the same IP succeeded")
-	}
-	if !tracker.Acquire("192.0.2.11") {
-		t.Fatal("different IP was blocked")
-	}
+	require.True(t, tracker.Acquire("192.0.2.10"), "first IP acquisition failed")
+	require.False(t, tracker.Acquire("192.0.2.10"), "second acquisition for the same IP succeeded")
+	require.True(t, tracker.Acquire("192.0.2.11"), "different IP was blocked")
 }
 
 func TestReleaseWithoutAcquireDoesNotUnderflow(t *testing.T) {
@@ -45,9 +33,7 @@ func TestReleaseWithoutAcquireDoesNotUnderflow(t *testing.T) {
 	ip := "192.0.2.10"
 
 	tracker.Release(ip)
-	if !tracker.Acquire(ip) {
-		t.Fatal("tracker is stuck after release without acquire")
-	}
+	require.True(t, tracker.Acquire(ip), "tracker is stuck after release without acquire")
 }
 
 func TestAcquireConcurrentRespectsLimit(t *testing.T) {
@@ -71,14 +57,10 @@ func TestAcquireConcurrentRespectsLimit(t *testing.T) {
 	}
 	wg.Wait()
 
-	if got := acquired.Load(); got != maxPerIP {
-		t.Fatalf("acquired = %d, want %d", got, maxPerIP)
-	}
+	require.Equal(t, int64(maxPerIP), acquired.Load())
 
 	for i := 0; i < maxPerIP; i++ {
 		tracker.Release(ip)
 	}
-	if !tracker.Acquire(ip) {
-		t.Fatal("acquisition after concurrent releases failed")
-	}
+	require.True(t, tracker.Acquire(ip), "acquisition after concurrent releases failed")
 }

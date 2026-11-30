@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"maps"
 	"strings"
+	"uuid"
 
-	"github.com/google/uuid"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"

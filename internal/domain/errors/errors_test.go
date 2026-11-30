@@ -5,8 +5,9 @@ import (
 	stderrors "errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestMapErrorStatusCode(t *testing.T) {
@@ -35,9 +36,7 @@ func TestMapErrorStatusCode(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			status, _ := MapError(tt.err)
-			if status != tt.wantStatus {
-				t.Fatalf("status = %d, want %d", status, tt.wantStatus)
-			}
+			require.Equal(t, tt.wantStatus, status)
 		})
 	}
 }
@@ -45,24 +44,17 @@ func TestMapErrorStatusCode(t *testing.T) {
 func TestMapErrorConflictMessage(t *testing.T) {
 	_, response := MapError(fmt.Errorf("%w: OWNER_MUST_TRANSFER", ErrConflict))
 
-	if !strings.Contains(response.Message, "OWNER_MUST_TRANSFER") {
-		t.Fatalf("message = %q, want OWNER_MUST_TRANSFER", response.Message)
-	}
+	require.Contains(t, response.Message, "OWNER_MUST_TRANSFER")
 }
 
 func TestMapErrorNil(t *testing.T) {
 	status, response := MapError(nil)
-	if status != 0 || response.Message != "" {
-		t.Fatalf("status = %d, message = %q; want zero values", status, response.Message)
-	}
+	require.Zero(t, status)
+	require.Empty(t, response.Message)
 }
 
 func TestMapErrorHidesInternalDetails(t *testing.T) {
 	_, response := MapError(fmt.Errorf("%w: SELECT secret FROM chatusers", ErrDatabase))
-	if strings.Contains(response.Message, "SELECT") {
-		t.Fatalf("message leaks internal details: %q", response.Message)
-	}
-	if response.Message != "Internal server error" {
-		t.Fatalf("message = %q, want internal error text", response.Message)
-	}
+	require.NotContains(t, response.Message, "SELECT")
+	require.Equal(t, "Internal server error", response.Message)
 }

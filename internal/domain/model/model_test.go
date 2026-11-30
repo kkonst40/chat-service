@@ -3,6 +3,8 @@ package model_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/kkonst40/chat-service/internal/domain/model"
 	"github.com/kkonst40/chat-service/internal/testutil"
 )
@@ -19,38 +21,38 @@ func TestUserPriority(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		if got := model.UserPriority[tt.role]; got != tt.want {
-			t.Fatalf("priority(%q) = %d, want %d", tt.role, got, tt.want)
-		}
+		require.Equal(t, tt.want, model.UserPriority[tt.role])
 	}
 }
 
 func TestRoleConstants(t *testing.T) {
-	if model.Common != "common" || model.Admin != "admin" || model.Owner != "owner" {
-		t.Fatalf("unexpected role constants: %q %q %q", model.Common, model.Admin, model.Owner)
-	}
+	require.Equal(t, model.Role("common"), model.Common)
+	require.Equal(t, model.Role("admin"), model.Admin)
+	require.Equal(t, model.Role("owner"), model.Owner)
 }
 
 func TestChatFilterConstants(t *testing.T) {
-	if model.AllChats != "all" || model.PersonalChats != "personal" || model.GroupChats != "group" {
-		t.Fatalf("unexpected filter constants: %q %q %q", model.AllChats, model.PersonalChats, model.GroupChats)
-	}
+	require.Equal(t, model.ChatFilter("all"), model.AllChats)
+	require.Equal(t, model.ChatFilter("personal"), model.PersonalChats)
+	require.Equal(t, model.ChatFilter("group"), model.GroupChats)
 }
 
 func TestFixtures(t *testing.T) {
 	user := testutil.NewUser(testutil.UserID, testutil.ChatID, model.Admin)
-	if user.ID != testutil.UserID || user.ChatID != testutil.ChatID || user.Role != model.Admin {
-		t.Fatalf("user fixture = %#v", user)
-	}
+	require.Equal(t, testutil.UserID, user.ID)
+	require.Equal(t, testutil.ChatID, user.ChatID)
+	require.Equal(t, model.Admin, user.Role)
 
 	chat := testutil.NewChat(testutil.ChatID, "team", true)
-	if chat.ID != testutil.ChatID || chat.Name != "team" || !chat.IsGroup || chat.LastMessageAt.IsZero() {
-		t.Fatalf("chat fixture = %#v", chat)
-	}
+	require.Equal(t, testutil.ChatID, chat.ID)
+	require.Equal(t, "team", chat.Name)
+	require.True(t, chat.IsGroup)
+	require.False(t, chat.LastMessageAt.IsZero())
 
 	message := testutil.NewMessage(testutil.MessageID, testutil.UserID, testutil.ChatID, "hello")
-	if message.ID != testutil.MessageID || message.UserID != testutil.UserID ||
-		message.ChatID != testutil.ChatID || message.Text != "hello" || message.CreatedAt.IsZero() {
-		t.Fatalf("message fixture = %#v", message)
-	}
+	require.Equal(t, testutil.MessageID, message.ID)
+	require.Equal(t, testutil.UserID, message.UserID)
+	require.Equal(t, testutil.ChatID, message.ChatID)
+	require.Equal(t, "hello", message.Text)
+	require.False(t, message.CreatedAt.IsZero())
 }

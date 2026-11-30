@@ -2,8 +2,8 @@ package sso
 
 import (
 	"context"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/domain/model"
 	pb "github.com/kkonst40/chat-service/internal/gen/user"
 )

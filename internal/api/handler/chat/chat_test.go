@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	apihandler "github.com/kkonst40/chat-service/internal/api/handler"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/domain/model"
@@ -77,20 +79,17 @@ func TestGetChat(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	handler.GetChat(recorder, request)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", recorder.Code)
-	}
+	require.Equal(t, http.StatusOK, recorder.Code)
+
 	var response struct {
 		ID      uuid.UUID `json:"id"`
 		Name    string    `json:"name"`
 		IsGroup bool      `json:"isGroup"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if response.ID != testutil.ChatID || response.Name != "team" || !response.IsGroup {
-		t.Fatalf("response = %#v", response)
-	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+	require.Equal(t, testutil.ChatID, response.ID)
+	require.Equal(t, "team", response.Name)
+	require.True(t, response.IsGroup)
 }
 
 func TestGetChat_InvalidUUID(t *testing.T) {
@@ -101,9 +100,7 @@ func TestGetChat_InvalidUUID(t *testing.T) {
 
 	handler.GetChat(recorder, request)
 
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", recorder.Code)
-	}
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
 }
 
 func TestGetChats_Filters(t *testing.T) {
@@ -124,12 +121,8 @@ func TestGetChats_Filters(t *testing.T) {
 
 		handler.GetChats(recorder, request)
 
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("query %q status = %d", tt.query, recorder.Code)
-		}
-		if service.lastFilter != tt.wantFilter {
-			t.Fatalf("query %q filter = %q, want %q", tt.query, service.lastFilter, tt.wantFilter)
-		}
+		require.Equal(t, http.StatusOK, recorder.Code)
+		require.Equal(t, tt.wantFilter, service.lastFilter)
 	}
 }
 
@@ -141,18 +134,11 @@ func TestCreateGroupChat(t *testing.T) {
 
 	handler.CreateGroupChat(recorder, request)
 
-	if recorder.Code != http.StatusCreated {
-		t.Fatalf("status = %d, want 201", recorder.Code)
-	}
-	if location := recorder.Header().Get("Location"); location != "/chats/"+testutil.ChatID.String() {
-		t.Fatalf("Location = %q", location)
-	}
-	if service.lastName != "team" || len(service.lastUsers) != 1 || service.lastUsers[0] != "alice" {
-		t.Fatalf("service args = name=%q users=%v", service.lastName, service.lastUsers)
-	}
-	if service.lastRequesterID != testutil.UserID {
-		t.Fatalf("requester = %s, want %s", service.lastRequesterID, testutil.UserID)
-	}
+	require.Equal(t, http.StatusCreated, recorder.Code)
+	require.Equal(t, "/chats/"+testutil.ChatID.String(), recorder.Header().Get("Location"))
+	require.Equal(t, "team", service.lastName)
+	require.Equal(t, []string{"alice"}, service.lastUsers)
+	require.Equal(t, testutil.UserID, service.lastRequesterID)
 }
 
 func TestCreateGroupChat_Validation(t *testing.T) {
@@ -174,9 +160,7 @@ func TestCreateGroupChat_Validation(t *testing.T) {
 
 			handler.CreateGroupChat(recorder, request)
 
-			if recorder.Code != http.StatusBadRequest {
-				t.Fatalf("status = %d, want 400", recorder.Code)
-			}
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
 		})
 	}
 }
@@ -189,12 +173,8 @@ func TestCreatePersonalChat(t *testing.T) {
 
 	handler.CreatePersonalChat(recorder, request)
 
-	if recorder.Code != http.StatusCreated {
-		t.Fatalf("status = %d, want 201", recorder.Code)
-	}
-	if service.lastName != "alice" {
-		t.Fatalf("userName = %q, want alice", service.lastName)
-	}
+	require.Equal(t, http.StatusCreated, recorder.Code)
+	require.Equal(t, "alice", service.lastName)
 }
 
 func TestCreatePersonalChat_Validation(t *testing.T) {
@@ -204,9 +184,7 @@ func TestCreatePersonalChat_Validation(t *testing.T) {
 
 	handler.CreatePersonalChat(recorder, request)
 
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", recorder.Code)
-	}
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
 }
 
 func TestUpdateChatName(t *testing.T) {
@@ -217,9 +195,7 @@ func TestUpdateChatName(t *testing.T) {
 
 	handler.UpdateChatName(recorder, request)
 
-	if recorder.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want 204", recorder.Code)
-	}
+	require.Equal(t, http.StatusNoContent, recorder.Code)
 }
 
 func TestUpdateChatName_InvalidUUID(t *testing.T) {
@@ -230,9 +206,7 @@ func TestUpdateChatName_InvalidUUID(t *testing.T) {
 
 	handler.UpdateChatName(recorder, request)
 
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", recorder.Code)
-	}
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
 }
 
 func TestUpdateChatName_Validation(t *testing.T) {
@@ -243,9 +217,7 @@ func TestUpdateChatName_Validation(t *testing.T) {
 
 	handler.UpdateChatName(recorder, request)
 
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", recorder.Code)
-	}
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
 }
 
 func TestDeleteChat(t *testing.T) {
@@ -256,9 +228,7 @@ func TestDeleteChat(t *testing.T) {
 
 	handler.DeleteChat(recorder, request)
 
-	if recorder.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want 204", recorder.Code)
-	}
+	require.Equal(t, http.StatusNoContent, recorder.Code)
 }
 
 func TestDeleteChat_InvalidUUID(t *testing.T) {
@@ -269,9 +239,7 @@ func TestDeleteChat_InvalidUUID(t *testing.T) {
 
 	handler.DeleteChat(recorder, request)
 
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", recorder.Code)
-	}
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
 }
 
 func TestGetChat_ServiceError(t *testing.T) {
@@ -282,7 +250,5 @@ func TestGetChat_ServiceError(t *testing.T) {
 
 	handler.GetChat(recorder, request)
 
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", recorder.Code)
-	}
+	require.Equal(t, http.StatusNotFound, recorder.Code)
 }

@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"strings"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
@@ -163,9 +164,7 @@ func captureAuditLogger(t *testing.T) *bytes.Buffer {
 
 	var buf bytes.Buffer
 	log, err := logger.New("prod", &buf)
-	if err != nil {
-		t.Fatalf("logger.New: %v", err)
-	}
+	require.NoError(t, err)
 
 	previous := slog.Default()
 	slog.SetDefault(log)
@@ -186,9 +185,7 @@ func auditEntries(t *testing.T, buf *bytes.Buffer) []map[string]any {
 		}
 
 		var entry map[string]any
-		if err := json.Unmarshal([]byte(line), &entry); err != nil {
-			t.Fatalf("log line is not valid JSON: %v (%q)", err, line)
-		}
+		require.NoError(t, json.Unmarshal([]byte(line), &entry), "log line is not valid JSON: %q", line)
 		if entry["audit"] == true {
 			result = append(result, entry)
 		}
@@ -212,27 +209,17 @@ func TestChatMutationsEmitAuditEvents(t *testing.T) {
 
 		ctx := logger.ContextWithRequestID(context.Background(), requestID)
 		_, err := service.CreateGroupChat(ctx, "secret group name", []string{"alice"}, requesterID)
-		if err != nil {
-			t.Fatalf("CreateGroupChat: %v", err)
-		}
+		require.NoError(t, err)
 
 		entries := auditEntries(t, buf)
-		if len(entries) != 1 {
-			t.Fatalf("got %d audit entries, want 1", len(entries))
-		}
+		require.Len(t, entries, 1)
+
 		entry := entries[0]
-		if entry["action"] != "chat.created" {
-			t.Fatalf("action = %v, want chat.created", entry["action"])
-		}
-		if entry["actor_id"] != requesterID.String() {
-			t.Fatalf("actor_id = %v, want %s", entry["actor_id"], requesterID)
-		}
-		if entry["request_id"] != requestID.String() {
-			t.Fatalf("request_id = %v, want %s", entry["request_id"], requestID)
-		}
-		if strings.Contains(buf.String(), "secret group name") || strings.Contains(buf.String(), "alice") {
-			t.Fatal("audit log contains PII")
-		}
+		require.Equal(t, "chat.created", entry["action"])
+		require.Equal(t, requesterID.String(), entry["actor_id"])
+		require.Equal(t, requestID.String(), entry["request_id"])
+		require.NotContains(t, buf.String(), "secret group name")
+		require.NotContains(t, buf.String(), "alice")
 	})
 
 	t.Run("create personal chat", func(t *testing.T) {
@@ -243,23 +230,13 @@ func TestChatMutationsEmitAuditEvents(t *testing.T) {
 		service := New(repo, userService, &fakeDispatcher{})
 
 		_, err := service.CreatePersonalChat(context.Background(), requesterID, "alice")
-		if err != nil {
-			t.Fatalf("CreatePersonalChat: %v", err)
-		}
+		require.NoError(t, err)
 
 		entries := auditEntries(t, buf)
-		if len(entries) != 1 {
-			t.Fatalf("got %d audit entries, want 1", len(entries))
-		}
-		if entries[0]["action"] != "chat.created" {
-			t.Fatalf("action = %v, want chat.created", entries[0]["action"])
-		}
-		if entries[0]["target_id"] != memberID.String() {
-			t.Fatalf("target_id = %v, want %s", entries[0]["target_id"], memberID)
-		}
-		if strings.Contains(buf.String(), "alice") {
-			t.Fatal("audit log contains login")
-		}
+		require.Len(t, entries, 1)
+		require.Equal(t, "chat.created", entries[0]["action"])
+		require.Equal(t, memberID.String(), entries[0]["target_id"])
+		require.NotContains(t, buf.String(), "alice")
 	})
 
 	t.Run("rename and delete chat", func(t *testing.T) {
@@ -269,26 +246,14 @@ func TestChatMutationsEmitAuditEvents(t *testing.T) {
 		userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Owner})
 		service := New(repo, userService, &fakeDispatcher{})
 
-		if err := service.UpdateChatName(context.Background(), chatID, "new secret name", requesterID); err != nil {
-			t.Fatalf("UpdateChatName: %v", err)
-		}
-		if err := service.DeleteChat(context.Background(), chatID, requesterID); err != nil {
-			t.Fatalf("DeleteChat: %v", err)
-		}
+		require.NoError(t, service.UpdateChatName(context.Background(), chatID, "new secret name", requesterID))
+		require.NoError(t, service.DeleteChat(context.Background(), chatID, requesterID))
 
 		entries := auditEntries(t, buf)
-		if len(entries) != 2 {
-			t.Fatalf("got %d audit entries, want 2", len(entries))
-		}
-		if entries[0]["action"] != "chat.renamed" {
-			t.Fatalf("first action = %v, want chat.renamed", entries[0]["action"])
-		}
-		if entries[1]["action"] != "chat.deleted" {
-			t.Fatalf("second action = %v, want chat.deleted", entries[1]["action"])
-		}
-		if strings.Contains(buf.String(), "new secret name") {
-			t.Fatal("audit log contains chat name")
-		}
+		require.Len(t, entries, 2)
+		require.Equal(t, "chat.renamed", entries[0]["action"])
+		require.Equal(t, "chat.deleted", entries[1]["action"])
+		require.NotContains(t, buf.String(), "new secret name")
 	})
 }
 
@@ -304,26 +269,14 @@ func TestChatAuditIsWrittenBeforeDispatcherPanic(t *testing.T) {
 	dispatcher := &fakeDispatcher{panicOnPublish: true}
 	service := New(repo, userService, dispatcher)
 
-	func() {
-		defer func() {
-			if recovered := recover(); recovered == nil {
-				t.Fatal("expected dispatcher panic")
-			}
-		}()
-
+	require.Panics(t, func() {
 		_ = service.UpdateChatName(context.Background(), chatID, "secret chat name", requesterID)
-	}()
+	})
 
 	entries := auditEntries(t, buf)
-	if len(entries) != 1 {
-		t.Fatalf("got %d audit entries, want 1", len(entries))
-	}
-	if entries[0]["action"] != "chat.renamed" {
-		t.Fatalf("action = %v, want chat.renamed", entries[0]["action"])
-	}
-	if strings.Contains(buf.String(), "secret chat name") {
-		t.Fatal("audit log contains chat name")
-	}
+	require.Len(t, entries, 1)
+	require.Equal(t, "chat.renamed", entries[0]["action"])
+	require.NotContains(t, buf.String(), "secret chat name")
 }
 
 func TestUpdateChatNameAccess(t *testing.T) {
@@ -361,24 +314,14 @@ func TestUpdateChatNameAccess(t *testing.T) {
 			err := service.UpdateChatName(context.Background(), chatID, "new name", requesterID)
 
 			if tt.wantErr != nil {
-				if !errors.Is(err, tt.wantErr) {
-					t.Fatalf("error = %v, want %v", err, tt.wantErr)
-				}
-				if repo.updateNameCalls != 0 {
-					t.Fatalf("UpdateChatName was called %d times, want 0", repo.updateNameCalls)
-				}
+				require.ErrorIs(t, err, tt.wantErr)
+				require.Zero(t, repo.updateNameCalls)
 				return
 			}
 
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if !tt.wantUpdated {
-				t.Fatal("test case does not expect an update")
-			}
-			if repo.updateNameCalls != 1 {
-				t.Fatalf("UpdateChatName was called %d times, want 1", repo.updateNameCalls)
-			}
+			require.NoError(t, err)
+			require.True(t, tt.wantUpdated, "test case does not expect an update")
+			require.Equal(t, 1, repo.updateNameCalls)
 		})
 	}
 }
@@ -421,33 +364,17 @@ func TestDeleteChatAccess(t *testing.T) {
 			err := service.DeleteChat(context.Background(), chatID, requesterID)
 
 			if tt.wantErr != nil {
-				if !errors.Is(err, tt.wantErr) {
-					t.Fatalf("error = %v, want %v", err, tt.wantErr)
-				}
-				if repo.deleteChatCalls != 0 {
-					t.Fatalf("DeleteChat was called %d times, want 0", repo.deleteChatCalls)
-				}
-				if len(dispatcher.events) != 0 {
-					t.Fatalf("published %d events, want 0", len(dispatcher.events))
-				}
+				require.ErrorIs(t, err, tt.wantErr)
+				require.Zero(t, repo.deleteChatCalls)
+				require.Empty(t, dispatcher.events)
 				return
 			}
 
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if !tt.wantDeleted {
-				t.Fatal("test case does not expect deletion")
-			}
-			if repo.deleteChatCalls != 1 {
-				t.Fatalf("DeleteChat was called %d times, want 1", repo.deleteChatCalls)
-			}
-			if len(dispatcher.events) != 1 {
-				t.Fatalf("published %d events, want 1", len(dispatcher.events))
-			}
-			if dispatcher.events[0].event.Type != event.DeleteChat {
-				t.Fatalf("event type = %v, want %v", dispatcher.events[0].event.Type, event.DeleteChat)
-			}
+			require.NoError(t, err)
+			require.True(t, tt.wantDeleted, "test case does not expect deletion")
+			require.Equal(t, 1, repo.deleteChatCalls)
+			require.Len(t, dispatcher.events, 1)
+			require.Equal(t, event.DeleteChat, dispatcher.events[0].event.Type)
 		})
 	}
 }

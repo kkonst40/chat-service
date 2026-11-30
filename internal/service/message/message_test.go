@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"strings"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
@@ -155,9 +156,7 @@ func captureMessageAuditLogger(t *testing.T) *bytes.Buffer {
 
 	var buf bytes.Buffer
 	log, err := logger.New("prod", &buf)
-	if err != nil {
-		t.Fatalf("logger.New: %v", err)
-	}
+	require.NoError(t, err)
 
 	previous := slog.Default()
 	slog.SetDefault(log)
@@ -178,9 +177,7 @@ func messageAuditEntries(t *testing.T, buf *bytes.Buffer) []map[string]any {
 		}
 
 		var entry map[string]any
-		if err := json.Unmarshal([]byte(line), &entry); err != nil {
-			t.Fatalf("log line is not valid JSON: %v (%q)", err, line)
-		}
+		require.NoError(t, json.Unmarshal([]byte(line), &entry), "log line is not valid JSON: %q", line)
 		if entry["audit"] == true {
 			result = append(result, entry)
 		}
@@ -210,30 +207,17 @@ func TestMessageModerationDeletionEmitsAuditEvent(t *testing.T) {
 		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
 
 		ctx := logger.ContextWithRequestID(context.Background(), requestID)
-		if err := service.DeleteMessage(ctx, msgID, moderatorID); err != nil {
-			t.Fatalf("DeleteMessage: %v", err)
-		}
+		require.NoError(t, service.DeleteMessage(ctx, msgID, moderatorID))
 
 		entries := messageAuditEntries(t, buf)
-		if len(entries) != 1 {
-			t.Fatalf("got %d audit entries, want 1", len(entries))
-		}
+		require.Len(t, entries, 1)
+
 		entry := entries[0]
-		if entry["action"] != "chat.message.deleted" {
-			t.Fatalf("action = %v, want chat.message.deleted", entry["action"])
-		}
-		if entry["actor_id"] != moderatorID.String() {
-			t.Fatalf("actor_id = %v, want %s", entry["actor_id"], moderatorID)
-		}
-		if entry["message_id"] != msgID.String() {
-			t.Fatalf("message_id = %v, want %s", entry["message_id"], msgID)
-		}
-		if entry["request_id"] != requestID.String() {
-			t.Fatalf("request_id = %v, want %s", entry["request_id"], requestID)
-		}
-		if strings.Contains(buf.String(), "hello private text") {
-			t.Fatal("audit log contains message text")
-		}
+		require.Equal(t, "chat.message.deleted", entry["action"])
+		require.Equal(t, moderatorID.String(), entry["actor_id"])
+		require.Equal(t, msgID.String(), entry["message_id"])
+		require.Equal(t, requestID.String(), entry["request_id"])
+		require.NotContains(t, buf.String(), "hello private text")
 	})
 
 	t.Run("author deletion is not audited", func(t *testing.T) {
@@ -248,13 +232,8 @@ func TestMessageModerationDeletionEmitsAuditEvent(t *testing.T) {
 		userService.addUser(model.User{ID: authorID, ChatID: chatID, Role: model.Common})
 		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
 
-		if err := service.DeleteMessage(context.Background(), msgID, authorID); err != nil {
-			t.Fatalf("DeleteMessage: %v", err)
-		}
-
-		if entries := messageAuditEntries(t, buf); len(entries) != 0 {
-			t.Fatalf("got %d audit entries, want 0", len(entries))
-		}
+		require.NoError(t, service.DeleteMessage(context.Background(), msgID, authorID))
+		require.Empty(t, messageAuditEntries(t, buf))
 	})
 }
 
@@ -278,23 +257,13 @@ func TestMessageAuditIsWrittenBeforeDispatcherPanic(t *testing.T) {
 	dispatcher := &fakeDispatcher{panicOnPublish: true}
 	service := New(repo, &fakeChatService{exists: true}, userService, dispatcher, 4096)
 
-	func() {
-		defer func() {
-			if recovered := recover(); recovered == nil {
-				t.Fatal("expected dispatcher panic")
-			}
-		}()
-
+	require.Panics(t, func() {
 		_ = service.DeleteMessage(context.Background(), msgID, moderatorID)
-	}()
+	})
 
 	entries := messageAuditEntries(t, buf)
-	if len(entries) != 1 {
-		t.Fatalf("got %d audit entries, want 1", len(entries))
-	}
-	if entries[0]["action"] != "chat.message.deleted" {
-		t.Fatalf("action = %v, want chat.message.deleted", entries[0]["action"])
-	}
+	require.Len(t, entries, 1)
+	require.Equal(t, "chat.message.deleted", entries[0]["action"])
 }
 
 func TestGetChatMessagesAccess(t *testing.T) {
@@ -307,13 +276,9 @@ func TestGetChatMessagesAccess(t *testing.T) {
 		userService := newFakeUserService()
 		service := New(repo, &fakeChatService{exists: false}, userService, &fakeDispatcher{}, 4096)
 
-		_, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil, 20, requesterID)
-		if !errors.Is(err, errs.ErrChatNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
-		}
-		if repo.getMessagesCalls != 0 {
-			t.Fatalf("GetChatMessages was called %d times, want 0", repo.getMessagesCalls)
-		}
+		_, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil(), 20, requesterID)
+		require.ErrorIs(t, err, errs.ErrChatNotFound)
+		require.Zero(t, repo.getMessagesCalls)
 	})
 
 	t.Run("non-member", func(t *testing.T) {
@@ -321,13 +286,9 @@ func TestGetChatMessagesAccess(t *testing.T) {
 		userService := newFakeUserService()
 		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
 
-		_, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil, 20, requesterID)
-		if !errors.Is(err, errs.ErrChatNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
-		}
-		if repo.getMessagesCalls != 0 {
-			t.Fatalf("GetChatMessages was called %d times, want 0", repo.getMessagesCalls)
-		}
+		_, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil(), 20, requesterID)
+		require.ErrorIs(t, err, errs.ErrChatNotFound)
+		require.Zero(t, repo.getMessagesCalls)
 	})
 
 	t.Run("member", func(t *testing.T) {
@@ -340,16 +301,10 @@ func TestGetChatMessagesAccess(t *testing.T) {
 		userService.logins[authorID] = "author"
 		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
 
-		messages, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil, 20, requesterID)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(messages) != 1 {
-			t.Fatalf("got %d messages, want 1", len(messages))
-		}
-		if messages[0].UserName != "author" {
-			t.Fatalf("user name = %q, want %q", messages[0].UserName, "author")
-		}
+		messages, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil(), 20, requesterID)
+		require.NoError(t, err)
+		require.Len(t, messages, 1)
+		require.Equal(t, "author", messages[0].UserName)
 	})
 }
 
@@ -376,16 +331,11 @@ func TestGetChatMessagesFillsReplyAuthorName(t *testing.T) {
 	userService.logins[replyAuthorID] = "reply-author"
 	service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
 
-	messages, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil, 20, requesterID)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(messages) != 1 || messages[0].ReplyTo == nil {
-		t.Fatalf("messages = %+v", messages)
-	}
-	if messages[0].ReplyTo.UserName != "reply-author" {
-		t.Fatalf("reply user name = %q, want %q", messages[0].ReplyTo.UserName, "reply-author")
-	}
+	messages, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil(), 20, requesterID)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.NotNil(t, messages[0].ReplyTo)
+	require.Equal(t, "reply-author", messages[0].ReplyTo.UserName)
 }
 
 func TestGetChatMessagesFillsForwardedFromName(t *testing.T) {
@@ -410,16 +360,11 @@ func TestGetChatMessagesFillsForwardedFromName(t *testing.T) {
 	userService.logins[originalAuthorID] = "original-author"
 	service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
 
-	messages, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil, 20, requesterID)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(messages) != 1 || messages[0].ForwardedFrom == nil {
-		t.Fatalf("messages = %+v", messages)
-	}
-	if messages[0].ForwardedFrom.UserName != "original-author" {
-		t.Fatalf("forwarded user name = %q, want %q", messages[0].ForwardedFrom.UserName, "original-author")
-	}
+	messages, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil(), 20, requesterID)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.NotNil(t, messages[0].ForwardedFrom)
+	require.Equal(t, "original-author", messages[0].ForwardedFrom.UserName)
 }
 
 func TestCreateMessageAccess(t *testing.T) {
@@ -431,12 +376,8 @@ func TestCreateMessageAccess(t *testing.T) {
 		service := New(repo, &fakeChatService{exists: false}, newFakeUserService(), &fakeDispatcher{}, 4096)
 
 		_, err := service.CreateMessage(context.Background(), requesterID, chatID, "hello", nil)
-		if !errors.Is(err, errs.ErrChatNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
-		}
-		if repo.createCalls != 0 {
-			t.Fatalf("CreateMessage was called %d times, want 0", repo.createCalls)
-		}
+		require.ErrorIs(t, err, errs.ErrChatNotFound)
+		require.Zero(t, repo.createCalls)
 	})
 
 	t.Run("non-member", func(t *testing.T) {
@@ -444,12 +385,8 @@ func TestCreateMessageAccess(t *testing.T) {
 		service := New(repo, &fakeChatService{exists: true}, newFakeUserService(), &fakeDispatcher{}, 4096)
 
 		_, err := service.CreateMessage(context.Background(), requesterID, chatID, "hello", nil)
-		if !errors.Is(err, errs.ErrChatNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
-		}
-		if repo.createCalls != 0 {
-			t.Fatalf("CreateMessage was called %d times, want 0", repo.createCalls)
-		}
+		require.ErrorIs(t, err, errs.ErrChatNotFound)
+		require.Zero(t, repo.createCalls)
 	})
 
 	t.Run("member", func(t *testing.T) {
@@ -461,28 +398,15 @@ func TestCreateMessageAccess(t *testing.T) {
 		service := New(repo, &fakeChatService{exists: true}, userService, dispatcher, 4096)
 
 		message, err := service.CreateMessage(context.Background(), requesterID, chatID, "hello", nil)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if message == nil {
-			t.Fatal("message is nil")
-		}
-		if repo.createCalls != 1 {
-			t.Fatalf("CreateMessage was called %d times, want 1", repo.createCalls)
-		}
-		if len(dispatcher.events) != 1 {
-			t.Fatalf("published %d events, want 1", len(dispatcher.events))
-		}
-		if dispatcher.events[0].event.Type != event.CreateMsg {
-			t.Fatalf("event type = %v, want %v", dispatcher.events[0].event.Type, event.CreateMsg)
-		}
+		require.NoError(t, err)
+		require.NotNil(t, message)
+		require.Equal(t, 1, repo.createCalls)
+		require.Len(t, dispatcher.events, 1)
+		require.Equal(t, event.CreateMsg, dispatcher.events[0].event.Type)
+
 		payload, ok := dispatcher.events[0].event.Payload.(event.CreateMsgEvent)
-		if !ok {
-			t.Fatalf("payload type = %T, want event.CreateMsgEvent", dispatcher.events[0].event.Payload)
-		}
-		if payload.MsgID != message.ID {
-			t.Fatalf("event message ID = %v, want %v", payload.MsgID, message.ID)
-		}
+		require.True(t, ok)
+		require.Equal(t, message.ID, payload.MsgID)
 	})
 }
 
@@ -508,30 +432,22 @@ func TestCreateMessageWithReply(t *testing.T) {
 		service := New(repo, &fakeChatService{exists: true}, userService, dispatcher, 4096)
 
 		message, err := service.CreateMessage(context.Background(), requesterID, chatID, "reply", &targetID)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if message.ReplyToMessageID == nil || *message.ReplyToMessageID != targetID {
-			t.Fatalf("reply_to_message_id = %v, want %v", message.ReplyToMessageID, targetID)
-		}
-		if message.ReplyTo == nil {
-			t.Fatal("reply preview is nil")
-		}
-		if message.ReplyTo.ID != targetID || message.ReplyTo.UserID != targetAuthorID ||
-			message.ReplyTo.UserName != "author" || message.ReplyTo.Text != "original" {
-			t.Fatalf("reply preview = %+v", message.ReplyTo)
-		}
-		if len(dispatcher.events) != 1 {
-			t.Fatalf("published %d events, want 1", len(dispatcher.events))
-		}
+		require.NoError(t, err)
+		require.NotNil(t, message.ReplyToMessageID)
+		require.Equal(t, targetID, *message.ReplyToMessageID)
+		require.NotNil(t, message.ReplyTo)
+		require.Equal(t, targetID, message.ReplyTo.ID)
+		require.Equal(t, targetAuthorID, message.ReplyTo.UserID)
+		require.Equal(t, "author", message.ReplyTo.UserName)
+		require.Equal(t, "original", message.ReplyTo.Text)
+
+		require.Len(t, dispatcher.events, 1)
 		payload, ok := dispatcher.events[0].event.Payload.(event.CreateMsgEvent)
-		if !ok {
-			t.Fatalf("payload type = %T, want event.CreateMsgEvent", dispatcher.events[0].event.Payload)
-		}
-		if payload.ReplyTo == nil || payload.ReplyTo.MsgID != targetID ||
-			payload.ReplyTo.UserName != "author" || payload.ReplyTo.Text != "original" {
-			t.Fatalf("event reply = %+v", payload.ReplyTo)
-		}
+		require.True(t, ok)
+		require.NotNil(t, payload.ReplyTo)
+		require.Equal(t, targetID, payload.ReplyTo.MsgID)
+		require.Equal(t, "author", payload.ReplyTo.UserName)
+		require.Equal(t, "original", payload.ReplyTo.Text)
 	})
 
 	t.Run("other chat", func(t *testing.T) {
@@ -546,12 +462,8 @@ func TestCreateMessageWithReply(t *testing.T) {
 		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
 
 		_, err := service.CreateMessage(context.Background(), requesterID, chatID, "reply", &targetID)
-		if !errors.Is(err, errs.ErrMsgNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrMsgNotFound)
-		}
-		if repo.createCalls != 0 {
-			t.Fatalf("CreateMessage was called %d times, want 0", repo.createCalls)
-		}
+		require.ErrorIs(t, err, errs.ErrMsgNotFound)
+		require.Zero(t, repo.createCalls)
 	})
 
 	t.Run("missing target", func(t *testing.T) {
@@ -561,12 +473,8 @@ func TestCreateMessageWithReply(t *testing.T) {
 		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
 
 		_, err := service.CreateMessage(context.Background(), requesterID, chatID, "reply", &targetID)
-		if !errors.Is(err, errs.ErrMsgNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrMsgNotFound)
-		}
-		if repo.createCalls != 0 {
-			t.Fatalf("CreateMessage was called %d times, want 0", repo.createCalls)
-		}
+		require.ErrorIs(t, err, errs.ErrMsgNotFound)
+		require.Zero(t, repo.createCalls)
 	})
 }
 
@@ -592,35 +500,22 @@ func TestForwardMessage(t *testing.T) {
 	service := New(repo, &fakeChatService{exists: true}, userService, dispatcher, 4096)
 
 	message, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if message.UserID != requesterID || message.ChatID != targetChatID || message.Text != "original" {
-		t.Fatalf("forwarded message = %+v", message)
-	}
-	if message.ForwardedFrom == nil ||
-		message.ForwardedFrom.UserID != sourceAuthorID ||
-		message.ForwardedFrom.UserName != "author" {
-		t.Fatalf("forwarded from = %+v", message.ForwardedFrom)
-	}
-	if message.ReplyTo != nil {
-		t.Fatalf("forwarded message unexpectedly has reply: %+v", message.ReplyTo)
-	}
-	if repo.createCalls != 1 {
-		t.Fatalf("CreateMessage was called %d times, want 1", repo.createCalls)
-	}
-	if len(dispatcher.events) != 1 {
-		t.Fatalf("published %d events, want 1", len(dispatcher.events))
-	}
+	require.NoError(t, err)
+	require.Equal(t, requesterID, message.UserID)
+	require.Equal(t, targetChatID, message.ChatID)
+	require.Equal(t, "original", message.Text)
+	require.NotNil(t, message.ForwardedFrom)
+	require.Equal(t, sourceAuthorID, message.ForwardedFrom.UserID)
+	require.Equal(t, "author", message.ForwardedFrom.UserName)
+	require.Nil(t, message.ReplyTo)
+	require.Equal(t, 1, repo.createCalls)
+	require.Len(t, dispatcher.events, 1)
+
 	payload, ok := dispatcher.events[0].event.Payload.(event.CreateMsgEvent)
-	if !ok {
-		t.Fatalf("payload type = %T, want event.CreateMsgEvent", dispatcher.events[0].event.Payload)
-	}
-	if payload.ForwardedFrom == nil ||
-		payload.ForwardedFrom.UserID != sourceAuthorID ||
-		payload.ForwardedFrom.UserName != "author" {
-		t.Fatalf("event forwarded from = %+v", payload.ForwardedFrom)
-	}
+	require.True(t, ok)
+	require.NotNil(t, payload.ForwardedFrom)
+	require.Equal(t, sourceAuthorID, payload.ForwardedFrom.UserID)
+	require.Equal(t, "author", payload.ForwardedFrom.UserName)
 }
 
 func TestForwardMessagePreservesOriginalSender(t *testing.T) {
@@ -646,14 +541,10 @@ func TestForwardMessagePreservesOriginalSender(t *testing.T) {
 	service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
 
 	message, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if message.ForwardedFrom == nil ||
-		message.ForwardedFrom.UserID != originalAuthorID ||
-		message.ForwardedFrom.UserName != "original" {
-		t.Fatalf("forwarded from = %+v", message.ForwardedFrom)
-	}
+	require.NoError(t, err)
+	require.NotNil(t, message.ForwardedFrom)
+	require.Equal(t, originalAuthorID, message.ForwardedFrom.UserID)
+	require.Equal(t, "original", message.ForwardedFrom.UserName)
 }
 
 func TestForwardMessageAccess(t *testing.T) {
@@ -672,12 +563,8 @@ func TestForwardMessageAccess(t *testing.T) {
 		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
 
 		_, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
-		if !errors.Is(err, errs.ErrChatNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
-		}
-		if repo.createCalls != 0 {
-			t.Fatalf("CreateMessage was called %d times, want 0", repo.createCalls)
-		}
+		require.ErrorIs(t, err, errs.ErrChatNotFound)
+		require.Zero(t, repo.createCalls)
 	})
 
 	t.Run("not a source chat member", func(t *testing.T) {
@@ -689,12 +576,8 @@ func TestForwardMessageAccess(t *testing.T) {
 		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
 
 		_, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
-		if !errors.Is(err, errs.ErrMsgNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrMsgNotFound)
-		}
-		if repo.createCalls != 0 {
-			t.Fatalf("CreateMessage was called %d times, want 0", repo.createCalls)
-		}
+		require.ErrorIs(t, err, errs.ErrMsgNotFound)
+		require.Zero(t, repo.createCalls)
 	})
 
 	t.Run("missing source message", func(t *testing.T) {
@@ -704,12 +587,8 @@ func TestForwardMessageAccess(t *testing.T) {
 		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
 
 		_, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
-		if !errors.Is(err, errs.ErrMsgNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrMsgNotFound)
-		}
-		if repo.createCalls != 0 {
-			t.Fatalf("CreateMessage was called %d times, want 0", repo.createCalls)
-		}
+		require.ErrorIs(t, err, errs.ErrMsgNotFound)
+		require.Zero(t, repo.createCalls)
 	})
 }
 
@@ -728,12 +607,8 @@ func TestUpdateForwardedMessageForbidden(t *testing.T) {
 	service := New(repo, &fakeChatService{exists: true}, newFakeUserService(), &fakeDispatcher{}, 4096)
 
 	err := service.UpdateMessage(context.Background(), msgID, "edited", authorID)
-	if !errors.Is(err, errs.ErrForbidden) {
-		t.Fatalf("error = %v, want %v", err, errs.ErrForbidden)
-	}
-	if repo.updateCalls != 0 {
-		t.Fatalf("UpdateMessage was called %d times, want 0", repo.updateCalls)
-	}
+	require.ErrorIs(t, err, errs.ErrForbidden)
+	require.Zero(t, repo.updateCalls)
 }
 
 func TestDeleteMessageAccess(t *testing.T) {
@@ -823,27 +698,15 @@ func TestDeleteMessageAccess(t *testing.T) {
 			err := service.DeleteMessage(context.Background(), msgID, requesterID)
 
 			if tt.wantErr != nil {
-				if !errors.Is(err, tt.wantErr) {
-					t.Fatalf("error = %v, want %v", err, tt.wantErr)
-				}
-				if repo.deleteCalls != 0 {
-					t.Fatalf("DeleteMessage was called %d times, want 0", repo.deleteCalls)
-				}
-				if len(dispatcher.events) != 0 {
-					t.Fatalf("published %d events, want 0", len(dispatcher.events))
-				}
+				require.ErrorIs(t, err, tt.wantErr)
+				require.Zero(t, repo.deleteCalls)
+				require.Empty(t, dispatcher.events)
 				return
 			}
 
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if !tt.wantDeleted {
-				t.Fatal("test case does not expect deletion")
-			}
-			if repo.deleteCalls != 1 {
-				t.Fatalf("DeleteMessage was called %d times, want 1", repo.deleteCalls)
-			}
+			require.NoError(t, err)
+			require.True(t, tt.wantDeleted, "test case does not expect deletion")
+			require.Equal(t, 1, repo.deleteCalls)
 		})
 	}
 
@@ -852,11 +715,7 @@ func TestDeleteMessageAccess(t *testing.T) {
 		service := New(repo, &fakeChatService{exists: true}, newFakeUserService(), &fakeDispatcher{}, 4096)
 
 		err := service.DeleteMessage(context.Background(), msgID, requesterID)
-		if !errors.Is(err, errs.ErrMsgNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrMsgNotFound)
-		}
-		if repo.deleteCalls != 0 {
-			t.Fatalf("DeleteMessage was called %d times, want 0", repo.deleteCalls)
-		}
+		require.ErrorIs(t, err, errs.ErrMsgNotFound)
+		require.Zero(t, repo.deleteCalls)
 	})
 }

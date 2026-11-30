@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"strings"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
@@ -327,27 +328,15 @@ func TestUpdateUserRoleMatrix(t *testing.T) {
 			err := service.UpdateUserRole(context.Background(), chatID, targetID, tt.newRole, requesterID)
 
 			if tt.wantErr != nil {
-				if !errors.Is(err, tt.wantErr) {
-					t.Fatalf("error = %v, want %v", err, tt.wantErr)
-				}
-				if repo.updateRoleCall != 0 {
-					t.Fatalf("UpdateUserRole was called %d times, want 0", repo.updateRoleCall)
-				}
+				require.ErrorIs(t, err, tt.wantErr)
+				require.Zero(t, repo.updateRoleCall)
 				return
 			}
 
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if !tt.wantUpdated {
-				t.Fatal("test case does not expect an update")
-			}
-			if repo.updateRoleCall != 1 {
-				t.Fatalf("UpdateUserRole was called %d times, want 1", repo.updateRoleCall)
-			}
-			if repo.updatedRole != tt.newRole {
-				t.Fatalf("updated role = %v, want %v", repo.updatedRole, tt.newRole)
-			}
+			require.NoError(t, err)
+			require.True(t, tt.wantUpdated, "test case does not expect an update")
+			require.Equal(t, 1, repo.updateRoleCall)
+			require.Equal(t, tt.newRole, repo.updatedRole)
 		})
 	}
 }
@@ -360,12 +349,8 @@ func TestUpdateUserRoleRejectsSelfChange(t *testing.T) {
 	service := New(repo, nil, nil, nil, nil)
 
 	err := service.UpdateUserRole(context.Background(), chatID, userID, model.Common, userID)
-	if !errors.Is(err, errs.ErrForbidden) {
-		t.Fatalf("error = %v, want %v", err, errs.ErrForbidden)
-	}
-	if repo.updateRoleCall != 0 {
-		t.Fatalf("UpdateUserRole was called %d times, want 0", repo.updateRoleCall)
-	}
+	require.ErrorIs(t, err, errs.ErrForbidden)
+	require.Zero(t, repo.updateRoleCall)
 }
 
 func TestUpdateUserRoleRejectsInvalidRole(t *testing.T) {
@@ -380,12 +365,8 @@ func TestUpdateUserRoleRejectsInvalidRole(t *testing.T) {
 	service := New(repo, nil, nil, nil, nil)
 
 	err := service.UpdateUserRole(context.Background(), chatID, targetID, model.Role("superadmin"), requesterID)
-	if !errors.Is(err, errs.ErrInvalidRequest) {
-		t.Fatalf("error = %v, want %v", err, errs.ErrInvalidRequest)
-	}
-	if repo.updateRoleCall != 0 {
-		t.Fatalf("UpdateUserRole was called %d times, want 0", repo.updateRoleCall)
-	}
+	require.ErrorIs(t, err, errs.ErrInvalidRequest)
+	require.Zero(t, repo.updateRoleCall)
 }
 
 func TestUpdateUserRoleMapsMissingRequesterToNotFound(t *testing.T) {
@@ -397,12 +378,8 @@ func TestUpdateUserRoleMapsMissingRequesterToNotFound(t *testing.T) {
 	service := New(repo, nil, nil, nil, nil)
 
 	err := service.UpdateUserRole(context.Background(), chatID, targetID, model.Admin, requesterID)
-	if !errors.Is(err, errs.ErrChatNotFound) {
-		t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
-	}
-	if repo.updateRoleCall != 0 {
-		t.Fatalf("UpdateUserRole was called %d times, want 0", repo.updateRoleCall)
-	}
+	require.ErrorIs(t, err, errs.ErrChatNotFound)
+	require.Zero(t, repo.updateRoleCall)
 }
 
 func TestUpdateUserRoleMapsMissingTargetToNotFound(t *testing.T) {
@@ -414,12 +391,8 @@ func TestUpdateUserRoleMapsMissingTargetToNotFound(t *testing.T) {
 	service := New(repo, nil, nil, nil, nil)
 
 	err := service.UpdateUserRole(context.Background(), chatID, targetID, model.Admin, requesterID)
-	if !errors.Is(err, errs.ErrUserNotFound) {
-		t.Fatalf("error = %v, want %v", err, errs.ErrUserNotFound)
-	}
-	if repo.updateRoleCall != 0 {
-		t.Fatalf("UpdateUserRole was called %d times, want 0", repo.updateRoleCall)
-	}
+	require.ErrorIs(t, err, errs.ErrUserNotFound)
+	require.Zero(t, repo.updateRoleCall)
 }
 
 func newChatUserTestService(
@@ -449,9 +422,7 @@ func captureUserAuditLogger(t *testing.T) *bytes.Buffer {
 
 	var buf bytes.Buffer
 	log, err := logger.New("prod", &buf)
-	if err != nil {
-		t.Fatalf("logger.New: %v", err)
-	}
+	require.NoError(t, err)
 
 	previous := slog.Default()
 	slog.SetDefault(log)
@@ -472,9 +443,7 @@ func userAuditEntries(t *testing.T, buf *bytes.Buffer) []map[string]any {
 		}
 
 		var entry map[string]any
-		if err := json.Unmarshal([]byte(line), &entry); err != nil {
-			t.Fatalf("log line is not valid JSON: %v (%q)", err, line)
-		}
+		require.NoError(t, json.Unmarshal([]byte(line), &entry), "log line is not valid JSON: %q", line)
 		if entry["audit"] == true {
 			result = append(result, entry)
 		}
@@ -506,63 +475,34 @@ func TestUserMutationsEmitAuditEvents(t *testing.T) {
 
 	ctx := logger.ContextWithRequestID(context.Background(), requestID)
 
-	if err := service.AddChatUsers(ctx, chatID, []string{"newbie-login"}, requesterID); err != nil {
-		t.Fatalf("AddChatUsers: %v", err)
-	}
-	if err := service.UpdateUserRole(ctx, chatID, newUserID, model.Admin, requesterID); err != nil {
-		t.Fatalf("UpdateUserRole: %v", err)
-	}
-	if err := service.DeleteChatUser(ctx, chatID, targetID, requesterID); err != nil {
-		t.Fatalf("DeleteChatUser: %v", err)
-	}
+	require.NoError(t, service.AddChatUsers(ctx, chatID, []string{"newbie-login"}, requesterID))
+	require.NoError(t, service.UpdateUserRole(ctx, chatID, newUserID, model.Admin, requesterID))
+	require.NoError(t, service.DeleteChatUser(ctx, chatID, targetID, requesterID))
 
 	entries := userAuditEntries(t, buf)
-	if len(entries) != 3 {
-		t.Fatalf("got %d audit entries, want 3", len(entries))
-	}
+	require.Len(t, entries, 3)
 
-	if entries[0]["action"] != "chat.user.added" {
-		t.Fatalf("first action = %v, want chat.user.added", entries[0]["action"])
-	}
+	require.Equal(t, "chat.user.added", entries[0]["action"])
 	targetIDs, ok := entries[0]["target_ids"].([]any)
-	if !ok || len(targetIDs) != 1 || targetIDs[0] != newUserID.String() {
-		t.Fatalf("target_ids = %v, want [%s]", entries[0]["target_ids"], newUserID)
-	}
+	require.True(t, ok)
+	require.Len(t, targetIDs, 1)
+	require.Equal(t, newUserID.String(), targetIDs[0])
 
-	if entries[1]["action"] != "chat.user.role_changed" {
-		t.Fatalf("second action = %v, want chat.user.role_changed", entries[1]["action"])
-	}
-	if entries[1]["old_role"] != string(model.Common) || entries[1]["new_role"] != string(model.Admin) {
-		t.Fatalf(
-			"roles = %v -> %v, want %s -> %s",
-			entries[1]["old_role"],
-			entries[1]["new_role"],
-			model.Common,
-			model.Admin,
-		)
-	}
+	require.Equal(t, "chat.user.role_changed", entries[1]["action"])
+	require.Equal(t, string(model.Common), entries[1]["old_role"])
+	require.Equal(t, string(model.Admin), entries[1]["new_role"])
 
-	if entries[2]["action"] != "chat.user.removed" {
-		t.Fatalf("third action = %v, want chat.user.removed", entries[2]["action"])
-	}
-	if entries[2]["target_id"] != targetID.String() {
-		t.Fatalf("target_id = %v, want %s", entries[2]["target_id"], targetID)
-	}
+	require.Equal(t, "chat.user.removed", entries[2]["action"])
+	require.Equal(t, targetID.String(), entries[2]["target_id"])
 
 	for _, entry := range entries {
-		if entry["request_id"] != requestID.String() {
-			t.Fatalf("request_id = %v, want %s", entry["request_id"], requestID)
-		}
-		if entry["result"] != "success" {
-			t.Fatalf("result = %v, want success", entry["result"])
-		}
+		require.Equal(t, requestID.String(), entry["request_id"])
+		require.Equal(t, "success", entry["result"])
 	}
 
 	output := buf.String()
 	for _, pii := range []string{"requester-login", "target-login", "newbie-login"} {
-		if strings.Contains(output, pii) {
-			t.Fatalf("audit log contains login %q", pii)
-		}
+		require.NotContains(t, output, pii)
 	}
 }
 
@@ -581,12 +521,8 @@ func TestDeniedRoleChangeDoesNotEmitAudit(t *testing.T) {
 	service, _, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
 
 	err := service.UpdateUserRole(context.Background(), chatID, targetID, model.Owner, requesterID)
-	if !errors.Is(err, errs.ErrForbidden) {
-		t.Fatalf("error = %v, want %v", err, errs.ErrForbidden)
-	}
-	if entries := userAuditEntries(t, buf); len(entries) != 0 {
-		t.Fatalf("got %d audit entries for denied mutation, want 0", len(entries))
-	}
+	require.ErrorIs(t, err, errs.ErrForbidden)
+	require.Empty(t, userAuditEntries(t, buf))
 }
 
 func TestUserAuditIsWrittenBeforeDispatcherPanic(t *testing.T) {
@@ -606,23 +542,13 @@ func TestUserAuditIsWrittenBeforeDispatcherPanic(t *testing.T) {
 	dispatcher := &fakeDispatcher{panicOnPublish: true}
 	service := New(repo, newFakeChatRepository(chat), dispatcher, sso, nil)
 
-	func() {
-		defer func() {
-			if recovered := recover(); recovered == nil {
-				t.Fatal("expected dispatcher panic")
-			}
-		}()
-
+	require.Panics(t, func() {
 		_ = service.AddChatUsers(context.Background(), chatID, []string{"newbie-login"}, requesterID)
-	}()
+	})
 
 	entries := userAuditEntries(t, buf)
-	if len(entries) != 1 {
-		t.Fatalf("got %d audit entries, want 1", len(entries))
-	}
-	if entries[0]["action"] != "chat.user.added" {
-		t.Fatalf("action = %v, want chat.user.added", entries[0]["action"])
-	}
+	require.Len(t, entries, 1)
+	require.Equal(t, "chat.user.added", entries[0]["action"])
 }
 
 func TestGetChatUsersAccess(t *testing.T) {
@@ -634,9 +560,7 @@ func TestGetChatUsersAccess(t *testing.T) {
 		service := New(newFakeUserRepository(), newFakeChatRepository(), &fakeDispatcher{}, newFakeSSOClient(nil), nil)
 
 		_, err := service.GetChatUsers(context.Background(), chatID, requesterID)
-		if !errors.Is(err, errs.ErrChatNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
-		}
+		require.ErrorIs(t, err, errs.ErrChatNotFound)
 	})
 
 	t.Run("non-member", func(t *testing.T) {
@@ -645,9 +569,7 @@ func TestGetChatUsersAccess(t *testing.T) {
 		service, _, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
 
 		_, err := service.GetChatUsers(context.Background(), chatID, requesterID)
-		if !errors.Is(err, errs.ErrChatNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
-		}
+		require.ErrorIs(t, err, errs.ErrChatNotFound)
 	})
 
 	t.Run("member", func(t *testing.T) {
@@ -659,12 +581,8 @@ func TestGetChatUsersAccess(t *testing.T) {
 		service, _, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
 
 		result, err := service.GetChatUsers(context.Background(), chatID, requesterID)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(result) != 2 {
-			t.Fatalf("got %d users, want 2", len(result))
-		}
+		require.NoError(t, err)
+		require.Len(t, result, 2)
 	})
 }
 
@@ -701,41 +619,21 @@ func TestAddChatUsersPermissionMatrix(t *testing.T) {
 			err := service.AddChatUsers(context.Background(), chatID, []string{"newbie"}, requesterID)
 
 			if tt.wantErr != nil {
-				if !errors.Is(err, tt.wantErr) {
-					t.Fatalf("error = %v, want %v", err, tt.wantErr)
-				}
-				if repo.addUsersCalls != 0 {
-					t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
-				}
-				if len(dispatcher.events) != 0 {
-					t.Fatalf("published %d events, want 0", len(dispatcher.events))
-				}
+				require.ErrorIs(t, err, tt.wantErr)
+				require.Zero(t, repo.addUsersCalls)
+				require.Empty(t, dispatcher.events)
 				return
 			}
 
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if !tt.wantAdded {
-				t.Fatal("test case does not expect users to be added")
-			}
-			if repo.addUsersCalls != 1 {
-				t.Fatalf("AddChatUsers was called %d times, want 1", repo.addUsersCalls)
-			}
-			if len(repo.addedUserIDs) != 1 || repo.addedUserIDs[0] != newUserID {
-				t.Fatalf("added IDs = %v, want [%v]", repo.addedUserIDs, newUserID)
-			}
-			if len(dispatcher.events) != 1 {
-				t.Fatalf("published %d events, want 1", len(dispatcher.events))
-			}
-			if dispatcher.events[0].event.Type != event.CreateChatUser {
-				t.Fatalf("event type = %v, want %v", dispatcher.events[0].event.Type, event.CreateChatUser)
-			}
-			if !containsID(dispatcher.events[0].userIDs, requesterID) ||
-				!containsID(dispatcher.events[0].userIDs, existingID) ||
-				!containsID(dispatcher.events[0].userIDs, newUserID) {
-				t.Fatalf("event recipients = %v, want all participants", dispatcher.events[0].userIDs)
-			}
+			require.NoError(t, err)
+			require.True(t, tt.wantAdded, "test case does not expect users to be added")
+			require.Equal(t, 1, repo.addUsersCalls)
+			require.Equal(t, []uuid.UUID{newUserID}, repo.addedUserIDs)
+			require.Len(t, dispatcher.events, 1)
+			require.Equal(t, event.CreateChatUser, dispatcher.events[0].event.Type)
+			require.True(t, containsID(dispatcher.events[0].userIDs, requesterID))
+			require.True(t, containsID(dispatcher.events[0].userIDs, existingID))
+			require.True(t, containsID(dispatcher.events[0].userIDs, newUserID))
 		})
 	}
 }
@@ -763,12 +661,8 @@ func TestAddChatUsersRejectsPersonalChat(t *testing.T) {
 			service, repo, _ := newChatUserTestService(chat, users, sso)
 
 			err := service.AddChatUsers(context.Background(), chatID, []string{"newbie"}, requesterID)
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("error = %v, want %v", err, tt.wantErr)
-			}
-			if repo.addUsersCalls != 0 {
-				t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
-			}
+			require.ErrorIs(t, err, tt.wantErr)
+			require.Zero(t, repo.addUsersCalls)
 		})
 	}
 }
@@ -781,9 +675,7 @@ func TestAddChatUsersHidesMissingChatAndNonMember(t *testing.T) {
 		service := New(newFakeUserRepository(), newFakeChatRepository(), &fakeDispatcher{}, newFakeSSOClient(nil), nil)
 
 		err := service.AddChatUsers(context.Background(), chatID, []string{"newbie"}, requesterID)
-		if !errors.Is(err, errs.ErrChatNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
-		}
+		require.ErrorIs(t, err, errs.ErrChatNotFound)
 	})
 
 	t.Run("non-member", func(t *testing.T) {
@@ -791,12 +683,8 @@ func TestAddChatUsersHidesMissingChatAndNonMember(t *testing.T) {
 		service, repo, _ := newChatUserTestService(chat, nil, newFakeSSOClient(nil))
 
 		err := service.AddChatUsers(context.Background(), chatID, []string{"newbie"}, requesterID)
-		if !errors.Is(err, errs.ErrChatNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
-		}
-		if repo.addUsersCalls != 0 {
-			t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
-		}
+		require.ErrorIs(t, err, errs.ErrChatNotFound)
+		require.Zero(t, repo.addUsersCalls)
 	})
 }
 
@@ -814,18 +702,12 @@ func TestAddChatUsersUnknownLoginIsAtomic(t *testing.T) {
 	service, repo, dispatcher := newChatUserTestService(chat, users, sso)
 
 	err := service.AddChatUsers(context.Background(), chatID, []string{"known", "missing"}, requesterID)
-	if !errors.Is(err, errs.ErrUserNotFound) {
-		t.Fatalf("error = %v, want %v", err, errs.ErrUserNotFound)
-	}
-	if repo.addUsersCalls != 0 {
-		t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
-	}
-	if len(dispatcher.events) != 0 {
-		t.Fatalf("published %d events, want 0", len(dispatcher.events))
-	}
-	if _, err := repo.GetChatUser(context.Background(), chatID, knownUserID); !errors.Is(err, repository.ErrNotFound) {
-		t.Fatalf("known user was added despite atomic failure: %v", err)
-	}
+	require.ErrorIs(t, err, errs.ErrUserNotFound)
+	require.Zero(t, repo.addUsersCalls)
+	require.Empty(t, dispatcher.events)
+
+	_, err = repo.GetChatUser(context.Background(), chatID, knownUserID)
+	require.ErrorIs(t, err, repository.ErrNotFound)
 }
 
 func TestAddChatUsersDeduplicatesAndIgnoresSelf(t *testing.T) {
@@ -842,22 +724,12 @@ func TestAddChatUsersDeduplicatesAndIgnoresSelf(t *testing.T) {
 	service, repo, dispatcher := newChatUserTestService(chat, users, sso)
 
 	err := service.AddChatUsers(context.Background(), chatID, []string{"newbie", "newbie", "admin"}, requesterID)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if repo.addUsersCalls != 1 {
-		t.Fatalf("AddChatUsers was called %d times, want 1", repo.addUsersCalls)
-	}
-	if len(repo.addedUserIDs) != 1 || repo.addedUserIDs[0] != newUserID {
-		t.Fatalf("added IDs = %v, want [%v]", repo.addedUserIDs, newUserID)
-	}
-	if len(dispatcher.events) != 1 {
-		t.Fatalf("published %d events, want 1", len(dispatcher.events))
-	}
-	if !containsID(dispatcher.events[0].userIDs, requesterID) ||
-		!containsID(dispatcher.events[0].userIDs, newUserID) {
-		t.Fatalf("event recipients = %v, want requester and new user", dispatcher.events[0].userIDs)
-	}
+	require.NoError(t, err)
+	require.Equal(t, 1, repo.addUsersCalls)
+	require.Equal(t, []uuid.UUID{newUserID}, repo.addedUserIDs)
+	require.Len(t, dispatcher.events, 1)
+	require.True(t, containsID(dispatcher.events[0].userIDs, requesterID))
+	require.True(t, containsID(dispatcher.events[0].userIDs, newUserID))
 }
 
 func TestAddChatUsersNoOpWhenAlreadyMember(t *testing.T) {
@@ -877,15 +749,9 @@ func TestAddChatUsersNoOpWhenAlreadyMember(t *testing.T) {
 	service, repo, dispatcher := newChatUserTestService(chat, users, sso)
 
 	err := service.AddChatUsers(context.Background(), chatID, []string{"member"}, requesterID)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if repo.addUsersCalls != 0 {
-		t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
-	}
-	if len(dispatcher.events) != 0 {
-		t.Fatalf("published %d events, want 0", len(dispatcher.events))
-	}
+	require.NoError(t, err)
+	require.Zero(t, repo.addUsersCalls)
+	require.Empty(t, dispatcher.events)
 }
 
 func TestAddChatUsersLimits(t *testing.T) {
@@ -908,12 +774,8 @@ func TestAddChatUsersLimits(t *testing.T) {
 		service, repo, _ := newChatUserTestService(chat, users, sso)
 
 		err := service.AddChatUsers(context.Background(), chatID, names, requesterID)
-		if !errors.Is(err, errs.ErrInvalidRequest) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrInvalidRequest)
-		}
-		if repo.addUsersCalls != 0 {
-			t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
-		}
+		require.ErrorIs(t, err, errs.ErrInvalidRequest)
+		require.Zero(t, repo.addUsersCalls)
 	})
 
 	t.Run("chat member limit", func(t *testing.T) {
@@ -935,12 +797,8 @@ func TestAddChatUsersLimits(t *testing.T) {
 		service, repo, _ := newChatUserTestService(chat, users, newFakeSSOClient(logins))
 
 		err := service.AddChatUsers(context.Background(), chatID, []string{"new1", "new2"}, requesterID)
-		if !errors.Is(err, errs.ErrConflict) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrConflict)
-		}
-		if repo.addUsersCalls != 0 {
-			t.Fatalf("AddChatUsers was called %d times, want 0", repo.addUsersCalls)
-		}
+		require.ErrorIs(t, err, errs.ErrConflict)
+		require.Zero(t, repo.addUsersCalls)
 	})
 }
 
@@ -1005,44 +863,24 @@ func TestDeleteChatUserSelfRemoval(t *testing.T) {
 			err := service.DeleteChatUser(context.Background(), chatID, requesterID, requesterID)
 
 			if tt.wantErr != nil {
-				if !errors.Is(err, tt.wantErr) {
-					t.Fatalf("error = %v, want %v", err, tt.wantErr)
-				}
-				if repo.deleteCalls != 0 {
-					t.Fatalf("DeleteChatUser was called %d times, want 0", repo.deleteCalls)
-				}
-				if len(dispatcher.events) != 0 {
-					t.Fatalf("published %d events, want 0", len(dispatcher.events))
-				}
+				require.ErrorIs(t, err, tt.wantErr)
+				require.Zero(t, repo.deleteCalls)
+				require.Empty(t, dispatcher.events)
 				return
 			}
 
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if !tt.wantDeleted {
-				t.Fatal("test case does not expect deletion")
-			}
-			if repo.deleteCalls != 1 {
-				t.Fatalf("DeleteChatUser was called %d times, want 1", repo.deleteCalls)
-			}
-			if len(dispatcher.events) != 1 {
-				t.Fatalf("published %d events, want 1", len(dispatcher.events))
-			}
+			require.NoError(t, err)
+			require.True(t, tt.wantDeleted, "test case does not expect deletion")
+			require.Equal(t, 1, repo.deleteCalls)
+			require.Len(t, dispatcher.events, 1)
+
 			published := dispatcher.events[0]
-			if published.event.Type != event.DeleteChatUser {
-				t.Fatalf("event type = %v, want %v", published.event.Type, event.DeleteChatUser)
-			}
-			if !containsID(published.userIDs, requesterID) {
-				t.Fatalf("event recipients = %v, want self-removed user", published.userIDs)
-			}
+			require.Equal(t, event.DeleteChatUser, published.event.Type)
+			require.True(t, containsID(published.userIDs, requesterID))
+
 			payload, ok := published.event.Payload.(event.DeleteUserEvent)
-			if !ok {
-				t.Fatalf("payload type = %T, want event.DeleteUserEvent", published.event.Payload)
-			}
-			if payload.DeletedUserID != requesterID {
-				t.Fatalf("deleted user = %v, want %v", payload.DeletedUserID, requesterID)
-			}
+			require.True(t, ok)
+			require.Equal(t, requesterID, payload.DeletedUserID)
 		})
 	}
 }
@@ -1084,41 +922,23 @@ func TestDeleteChatUserByRequester(t *testing.T) {
 			err := service.DeleteChatUser(context.Background(), chatID, targetID, requesterID)
 
 			if tt.wantErr != nil {
-				if !errors.Is(err, tt.wantErr) {
-					t.Fatalf("error = %v, want %v", err, tt.wantErr)
-				}
-				if repo.deleteCalls != 0 {
-					t.Fatalf("DeleteChatUser was called %d times, want 0", repo.deleteCalls)
-				}
-				if len(dispatcher.events) != 0 {
-					t.Fatalf("published %d events, want 0", len(dispatcher.events))
-				}
+				require.ErrorIs(t, err, tt.wantErr)
+				require.Zero(t, repo.deleteCalls)
+				require.Empty(t, dispatcher.events)
 				return
 			}
 
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if !tt.wantDeleted {
-				t.Fatal("test case does not expect deletion")
-			}
-			if repo.deleteCalls != 1 {
-				t.Fatalf("DeleteChatUser was called %d times, want 1", repo.deleteCalls)
-			}
-			if len(dispatcher.events) != 1 {
-				t.Fatalf("published %d events, want 1", len(dispatcher.events))
-			}
+			require.NoError(t, err)
+			require.True(t, tt.wantDeleted, "test case does not expect deletion")
+			require.Equal(t, 1, repo.deleteCalls)
+			require.Len(t, dispatcher.events, 1)
+
 			published := dispatcher.events[0]
-			if !containsID(published.userIDs, targetID) {
-				t.Fatalf("event recipients = %v, want deleted user", published.userIDs)
-			}
+			require.True(t, containsID(published.userIDs, targetID))
+
 			payload, ok := published.event.Payload.(event.DeleteUserEvent)
-			if !ok {
-				t.Fatalf("payload type = %T, want event.DeleteUserEvent", published.event.Payload)
-			}
-			if payload.DeletedUserID != targetID {
-				t.Fatalf("deleted user = %v, want %v", payload.DeletedUserID, targetID)
-			}
+			require.True(t, ok)
+			require.Equal(t, targetID, payload.DeletedUserID)
 		})
 	}
 }
@@ -1132,9 +952,7 @@ func TestDeleteChatUserMissingChatOrRequester(t *testing.T) {
 		service := New(newFakeUserRepository(), newFakeChatRepository(), &fakeDispatcher{}, newFakeSSOClient(nil), nil)
 
 		err := service.DeleteChatUser(context.Background(), chatID, requesterID, requesterID)
-		if !errors.Is(err, errs.ErrChatNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
-		}
+		require.ErrorIs(t, err, errs.ErrChatNotFound)
 	})
 
 	t.Run("self-removal of absent user", func(t *testing.T) {
@@ -1142,12 +960,8 @@ func TestDeleteChatUserMissingChatOrRequester(t *testing.T) {
 		service, repo, _ := newChatUserTestService(chat, nil, newFakeSSOClient(nil))
 
 		err := service.DeleteChatUser(context.Background(), chatID, requesterID, requesterID)
-		if !errors.Is(err, errs.ErrChatNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
-		}
-		if repo.deleteCalls != 0 {
-			t.Fatalf("DeleteChatUser was called %d times, want 0", repo.deleteCalls)
-		}
+		require.ErrorIs(t, err, errs.ErrChatNotFound)
+		require.Zero(t, repo.deleteCalls)
 	})
 
 	t.Run("non-member requester", func(t *testing.T) {
@@ -1156,12 +970,8 @@ func TestDeleteChatUserMissingChatOrRequester(t *testing.T) {
 		service, repo, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
 
 		err := service.DeleteChatUser(context.Background(), chatID, targetID, requesterID)
-		if !errors.Is(err, errs.ErrChatNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
-		}
-		if repo.deleteCalls != 0 {
-			t.Fatalf("DeleteChatUser was called %d times, want 0", repo.deleteCalls)
-		}
+		require.ErrorIs(t, err, errs.ErrChatNotFound)
+		require.Zero(t, repo.deleteCalls)
 	})
 
 	t.Run("absent target", func(t *testing.T) {
@@ -1170,12 +980,8 @@ func TestDeleteChatUserMissingChatOrRequester(t *testing.T) {
 		service, repo, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
 
 		err := service.DeleteChatUser(context.Background(), chatID, targetID, requesterID)
-		if !errors.Is(err, errs.ErrUserNotFound) {
-			t.Fatalf("error = %v, want %v", err, errs.ErrUserNotFound)
-		}
-		if repo.deleteCalls != 0 {
-			t.Fatalf("DeleteChatUser was called %d times, want 0", repo.deleteCalls)
-		}
+		require.ErrorIs(t, err, errs.ErrUserNotFound)
+		require.Zero(t, repo.deleteCalls)
 	})
 }
 
@@ -1197,12 +1003,8 @@ func TestDeleteChatUserMapsRepositoryLastOwnerGuard(t *testing.T) {
 	repo.deleteUserErr = repository.ErrLastOwner
 
 	err := service.DeleteChatUser(context.Background(), chatID, requesterID, requesterID)
-	if !errors.Is(err, errs.ErrConflict) {
-		t.Fatalf("error = %v, want %v", err, errs.ErrConflict)
-	}
-	if len(dispatcher.events) != 0 {
-		t.Fatalf("published %d events, want 0", len(dispatcher.events))
-	}
+	require.ErrorIs(t, err, errs.ErrConflict)
+	require.Empty(t, dispatcher.events)
 }
 
 func TestAddChatUsersPublishesOneEventPerAddedUser(t *testing.T) {
@@ -1226,24 +1028,14 @@ func TestAddChatUsersPublishesOneEventPerAddedUser(t *testing.T) {
 	service, repo, dispatcher := newChatUserTestService(chat, users, sso)
 
 	err := service.AddChatUsers(context.Background(), chatID, []string{"new1", "new2"}, requesterID)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(repo.addedUserIDs) != 2 {
-		t.Fatalf("added %d users, want 2", len(repo.addedUserIDs))
-	}
-	if len(dispatcher.events) != 2 {
-		t.Fatalf("published %d events, want 2", len(dispatcher.events))
-	}
+	require.NoError(t, err)
+	require.Len(t, repo.addedUserIDs, 2)
+	require.Len(t, dispatcher.events, 2)
 
 	for _, published := range dispatcher.events {
-		if published.event.Type != event.CreateChatUser {
-			t.Fatalf("event type = %v, want %v", published.event.Type, event.CreateChatUser)
-		}
+		require.Equal(t, event.CreateChatUser, published.event.Type)
 		for _, userID := range []uuid.UUID{requesterID, existingID, firstNewID, secondNewID} {
-			if !containsID(published.userIDs, userID) {
-				t.Fatalf("event recipients = %v, missing %v", published.userIDs, userID)
-			}
+			require.True(t, containsID(published.userIDs, userID))
 		}
 	}
 }

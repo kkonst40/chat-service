@@ -1,7 +1,7 @@
 package event
 
 import (
-	"github.com/google/uuid"
+	"uuid"
 )
 
 type EventType string

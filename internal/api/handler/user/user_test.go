@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/kkonst40/chat-service/internal/api/handler"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/domain/model"
@@ -97,11 +99,9 @@ func TestHandlerSuccessStatusCodes(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			tt.call(userHandler, recorder, request)
 
-			if recorder.Code != tt.wantStatus {
-				t.Fatalf("status = %d, want %d", recorder.Code, tt.wantStatus)
-			}
-			if tt.wantJSONBody && !strings.Contains(recorder.Body.String(), `"users"`) {
-				t.Fatalf("response body = %q, want users field", recorder.Body.String())
+			require.Equal(t, tt.wantStatus, recorder.Code)
+			if tt.wantJSONBody {
+				require.Contains(t, recorder.Body.String(), `"users"`)
 			}
 		})
 	}
@@ -214,9 +214,7 @@ func TestHandlerErrorStatusCodes(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			tt.call(userHandler, recorder, request)
 
-			if recorder.Code != tt.wantStatus {
-				t.Fatalf("status = %d, want %d", recorder.Code, tt.wantStatus)
-			}
+			require.Equal(t, tt.wantStatus, recorder.Code)
 		})
 	}
 }

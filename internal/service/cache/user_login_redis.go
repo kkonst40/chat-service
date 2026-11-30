@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -74,4 +74,3 @@ func (c *RedisUserLoginCache) SetUserLogins(ctx context.Context, logins map[uuid
 func (c *RedisUserLoginCache) formatKey(id uuid.UUID) string {
 	return fmt.Sprintf("%s%s", c.keyPrefix, id.String())
 }
-

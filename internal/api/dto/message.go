@@ -2,8 +2,7 @@ package dto
 
 import (
 	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
 type GetMessageResponse struct {

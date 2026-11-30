@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 )
 
 func decodeLogLines(t *testing.T, buf *bytes.Buffer) []map[string]any {
@@ -21,9 +22,7 @@ func decodeLogLines(t *testing.T, buf *bytes.Buffer) []map[string]any {
 		}
 
 		var entry map[string]any
-		if err := json.Unmarshal([]byte(line), &entry); err != nil {
-			t.Fatalf("log line is not valid JSON: %v (%q)", err, line)
-		}
+		require.NoError(t, json.Unmarshal([]byte(line), &entry), "log line is not valid JSON: %q", line)
 		result = append(result, entry)
 	}
 
@@ -34,70 +33,53 @@ func TestNewProductionWritesJSONWithBaseAttributes(t *testing.T) {
 	var buf bytes.Buffer
 
 	log, err := New("prod", &buf)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err)
 	log.Info("hello", "answer", 42)
 
 	entries := decodeLogLines(t, &buf)
-	if len(entries) != 1 {
-		t.Fatalf("got %d log lines, want 1", len(entries))
-	}
+	require.Len(t, entries, 1)
 
 	entry := entries[0]
-	if entry["service"] != serviceName {
-		t.Fatalf("service = %v, want %s", entry["service"], serviceName)
-	}
-	if entry["env"] != "prod" {
-		t.Fatalf("env = %v, want prod", entry["env"])
-	}
-	if version, _ := entry["version"].(string); version == "" {
-		t.Fatal("version is empty")
-	}
-	if _, ok := entry["instance"].(string); !ok {
-		t.Fatal("instance is missing")
-	}
+	require.Equal(t, serviceName, entry["service"])
+	require.Equal(t, "prod", entry["env"])
+
+	version, ok := entry["version"].(string)
+	require.True(t, ok)
+	require.NotEmpty(t, version)
+
+	_, ok = entry["instance"].(string)
+	require.True(t, ok, "instance is missing")
 }
 
 func TestNewRejectsUnknownEnvironment(t *testing.T) {
 	var buf bytes.Buffer
 
-	if _, err := New("staging", &buf); err == nil {
-		t.Fatal("expected an error for unknown environment")
-	}
+	_, err := New("staging", &buf)
+	require.Error(t, err)
 }
 
 func TestNewRejectsNilWriter(t *testing.T) {
-	if _, err := New("prod", nil); err == nil {
-		t.Fatal("expected an error for nil writer")
-	}
+	_, err := New("prod", nil)
+	require.Error(t, err)
 }
 
 func TestNewDevWritesText(t *testing.T) {
 	var buf bytes.Buffer
 
 	log, err := New("dev", &buf)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err)
 	log.Info("hello", "answer", 42)
 
 	output := buf.String()
-	if !strings.Contains(output, "service=chat-service") {
-		t.Fatalf("dev output does not contain service attribute: %s", output)
-	}
-	if strings.HasPrefix(strings.TrimSpace(output), "{") {
-		t.Fatalf("dev output looks like JSON: %s", output)
-	}
+	require.Contains(t, output, "service=chat-service")
+	require.False(t, strings.HasPrefix(strings.TrimSpace(output), "{"))
 }
 
 func TestContextHandlerPreservesRequestIDWithAttrsAndGroup(t *testing.T) {
 	var buf bytes.Buffer
 
 	log, err := New("prod", &buf)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err)
 
 	requestID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000500")
 	ctx := ContextWithRequestID(context.Background(), requestID)
@@ -105,24 +87,16 @@ func TestContextHandlerPreservesRequestIDWithAttrsAndGroup(t *testing.T) {
 	log.With("component", "test").WithGroup("details").InfoContext(ctx, "hello")
 
 	output := buf.String()
-	if !strings.Contains(output, `"request_id"`) {
-		t.Fatalf("request_id is missing: %s", output)
-	}
-	if !strings.Contains(output, requestID.String()) {
-		t.Fatalf("request_id value is missing: %s", output)
-	}
-	if !strings.Contains(output, `"component":"test"`) {
-		t.Fatalf("component attribute is missing: %s", output)
-	}
+	require.Contains(t, output, `"request_id"`)
+	require.Contains(t, output, requestID.String())
+	require.Contains(t, output, `"component":"test"`)
 }
 
 func TestRedaction(t *testing.T) {
 	var buf bytes.Buffer
 
 	log, err := New("prod", &buf)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err)
 
 	log.Info(
 		"redaction",
@@ -138,19 +112,13 @@ func TestRedaction(t *testing.T) {
 	)
 
 	entries := decodeLogLines(t, &buf)
-	if len(entries) != 1 {
-		t.Fatalf("got %d log lines, want 1", len(entries))
-	}
+	require.Len(t, entries, 1)
 
 	entry := entries[0]
 	for _, key := range []string{
 		"password", "token", "cookie", "authorization", "text", "chat_name", "login", "value",
 	} {
-		if entry[key] != "[REDACTED]" {
-			t.Fatalf("%s = %v, want [REDACTED]", key, entry[key])
-		}
+		require.Equal(t, "[REDACTED]", entry[key], "key %q", key)
 	}
-	if entry["user_id"] != "keep-me" {
-		t.Fatalf("user_id = %v, want keep-me", entry["user_id"])
-	}
+	require.Equal(t, "keep-me", entry["user_id"])
 }

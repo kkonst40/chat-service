@@ -2,8 +2,9 @@ package config
 
 import (
 	"os"
-	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 var validEnv = map[string]string{
@@ -46,37 +47,22 @@ func TestLoad_ValidEnvironment(t *testing.T) {
 	setValidEnv(t)
 
 	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
+	require.NoError(t, err)
 
-	if cfg.Env != "prod" || cfg.Port != "8080" {
-		t.Fatalf("unexpected service config: env=%q port=%q", cfg.Env, cfg.Port)
-	}
-	if cfg.JWT.SecretKey != "super-secret" {
-		t.Fatalf("JWT secret = %q", cfg.JWT.SecretKey)
-	}
-	if cfg.DB.Password != "chat-password" {
-		t.Fatalf("DB password = %q", cfg.DB.Password)
-	}
-	if cfg.Redis.DB != 1 || cfg.RateLimiter.MaxBurst != 40 {
-		t.Fatalf("unexpected int config: redis_db=%d max_burst=%d", cfg.Redis.DB, cfg.RateLimiter.MaxBurst)
-	}
+	require.Equal(t, "prod", cfg.Env)
+	require.Equal(t, "8080", cfg.Port)
+	require.Equal(t, "super-secret", cfg.JWT.SecretKey)
+	require.Equal(t, "chat-password", cfg.DB.Password)
+	require.Equal(t, 1, cfg.Redis.DB)
+	require.Equal(t, 40, cfg.RateLimiter.MaxBurst)
 }
 
 func TestLoad_MissingRequiredVariable(t *testing.T) {
 	setValidEnv(t)
-	if err := os.Unsetenv("PORT"); err != nil {
-		t.Fatalf("unset PORT: %v", err)
-	}
+	require.NoError(t, os.Unsetenv("PORT"))
 
 	_, err := Load()
-	if err == nil {
-		t.Fatal("expected an error")
-	}
-	if !strings.Contains(err.Error(), "PORT") {
-		t.Fatalf("error = %v, want PORT mention", err)
-	}
+	require.ErrorContains(t, err, "PORT")
 }
 
 func TestLoad_InvalidInteger(t *testing.T) {
@@ -84,12 +70,7 @@ func TestLoad_InvalidInteger(t *testing.T) {
 	t.Setenv("REQUEST_TIMEOUT", "not-a-number")
 
 	_, err := Load()
-	if err == nil {
-		t.Fatal("expected an error")
-	}
-	if !strings.Contains(err.Error(), "not-a-number") {
-		t.Fatalf("error = %v, want invalid value mention", err)
-	}
+	require.ErrorContains(t, err, "not-a-number")
 }
 
 func TestLoad_EmptyValuesAreAccepted(t *testing.T) {
@@ -98,12 +79,9 @@ func TestLoad_EmptyValuesAreAccepted(t *testing.T) {
 	t.Setenv("ENV", "")
 
 	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.JWT.SecretKey != "" || cfg.Env != "" {
-		t.Fatalf("empty values were not preserved: env=%q secret=%q", cfg.Env, cfg.JWT.SecretKey)
-	}
+	require.NoError(t, err)
+	require.Empty(t, cfg.JWT.SecretKey)
+	require.Empty(t, cfg.Env)
 }
 
 func TestLoad_UnknownEnvironmentIsReturnedAsIs(t *testing.T) {
@@ -111,10 +89,6 @@ func TestLoad_UnknownEnvironmentIsReturnedAsIs(t *testing.T) {
 	t.Setenv("ENV", "staging")
 
 	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Env != "staging" {
-		t.Fatalf("env = %q, want staging", cfg.Env)
-	}
+	require.NoError(t, err)
+	require.Equal(t, "staging", cfg.Env)
 }

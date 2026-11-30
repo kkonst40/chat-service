@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -90,7 +90,7 @@ func (r *MessageRepository) GetChatMessages(ctx context.Context, chatID uuid.UUI
 
 	var rows pgx.Rows
 	var err error
-	if from == uuid.Nil {
+	if from == uuid.Nil() {
 		rows, err = r.db.Query(ctx, queryStart, chatID, count)
 	} else {
 		rows, err = r.db.Query(ctx, query, chatID, from, count)

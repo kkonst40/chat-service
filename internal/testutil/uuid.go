@@ -2,8 +2,7 @@ package testutil
 
 import (
 	"testing"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
 var (
@@ -30,10 +29,5 @@ func MustUUID(t *testing.T, value string) uuid.UUID {
 func NewUUID(t *testing.T) uuid.UUID {
 	t.Helper()
 
-	id, err := uuid.NewV7()
-	if err != nil {
-		t.Fatalf("generate UUID: %v", err)
-	}
-
-	return id
+	return uuid.NewV7()
 }

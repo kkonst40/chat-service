@@ -11,10 +11,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/require"
+
 	apihandler "github.com/kkonst40/chat-service/internal/api/handler"
 	"github.com/kkonst40/chat-service/internal/api/limit/ratelimiter"
 	"github.com/kkonst40/chat-service/internal/api/requestinfo"
@@ -29,9 +31,7 @@ func captureDefaultLogger(t *testing.T) *bytes.Buffer {
 
 	var buf bytes.Buffer
 	log, err := logger.New("prod", &buf)
-	if err != nil {
-		t.Fatalf("logger.New: %v", err)
-	}
+	require.NoError(t, err)
 
 	previous := slog.Default()
 	slog.SetDefault(log)
@@ -53,9 +53,7 @@ func decodeLogEntries(t *testing.T, buf *bytes.Buffer) []map[string]any {
 		}
 
 		var entry map[string]any
-		if err := json.Unmarshal([]byte(line), &entry); err != nil {
-			t.Fatalf("log line is not valid JSON: %v (%q)", err, line)
-		}
+		require.NoError(t, json.Unmarshal([]byte(line), &entry), "log line is not valid JSON: %q", line)
 		entries = append(entries, entry)
 	}
 
@@ -79,9 +77,7 @@ func intField(t *testing.T, entry map[string]any, key string) int {
 	t.Helper()
 
 	value, ok := entry[key].(float64)
-	if !ok {
-		t.Fatalf("%s = %v, want a number", key, entry[key])
-	}
+	require.True(t, ok, "%s = %v, want a number", key, entry[key])
 
 	return int(value)
 }
@@ -170,47 +166,35 @@ func TestLoggerAccessLogLevelsAndFields(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, request)
 
-			if allEntries := decodeLogEntries(t, buf); len(allEntries) != 1 {
-				t.Fatalf("got %d log entries, want only one completion log", len(allEntries))
-			}
+			allEntries := decodeLogEntries(t, buf)
+			require.Len(t, allEntries, 1)
 
 			entries := accessLogEntries(t, buf)
-			if len(entries) != 1 {
-				t.Fatalf("got %d access log entries, want 1", len(entries))
-			}
+			require.Len(t, entries, 1)
 
 			entry := entries[0]
-			if entry["level"] != tt.wantLevel {
-				t.Fatalf("level = %v, want %s", entry["level"], tt.wantLevel)
-			}
-			if entry["path"] != "/test" {
-				t.Fatalf("path = %v, want /test", entry["path"])
-			}
-			if strings.Contains(buf.String(), "secret=query") {
-				t.Fatal("access log contains query string")
-			}
+			require.Equal(t, tt.wantLevel, entry["level"])
+			require.Equal(t, "/test", entry["path"])
+			require.NotContains(t, buf.String(), "secret=query")
+
 			requestID, ok := entry["request_id"].(string)
-			if !ok || requestID == "" {
-				t.Fatal("request_id is missing")
-			}
-			if entry["user_id"] != userID.String() {
-				t.Fatalf("user_id = %v, want %s", entry["user_id"], userID)
-			}
+			require.True(t, ok)
+			require.NotEmpty(t, requestID)
+
+			require.Equal(t, userID.String(), entry["user_id"])
+
 			if tt.wantBytes > 0 {
-				if got := intField(t, entry, "bytes"); got != tt.wantBytes {
-					t.Fatalf("bytes = %d, want %d", got, tt.wantBytes)
-				}
+				require.Equal(t, tt.wantBytes, intField(t, entry, "bytes"))
 			}
-			if tt.wantKind != "" && entry["error_kind"] != tt.wantKind {
-				t.Fatalf("error_kind = %v, want %s", entry["error_kind"], tt.wantKind)
+			if tt.wantKind != "" {
+				require.Equal(t, tt.wantKind, entry["error_kind"])
 			}
 			if tt.wantLevel == "ERROR" {
-				if entry["error"] != nil {
-					t.Fatalf("raw error attribute is present: %v", entry["error"])
-				}
-				if errorType, ok := entry["error_type"].(string); !ok || errorType == "" {
-					t.Fatal("error_type is missing for 5xx")
-				}
+				require.Nil(t, entry["error"])
+
+				errorType, ok := entry["error_type"].(string)
+				require.True(t, ok, "error_type is missing for 5xx")
+				require.NotEmpty(t, errorType)
 			}
 		})
 	}
@@ -246,14 +230,11 @@ func TestAuthAddsUserIDToAccessLogWithoutSeparateLog(t *testing.T) {
 		},
 	})
 	signedToken, err := token.SignedString([]byte(secret))
-	if err != nil {
-		t.Fatalf("sign token: %v", err)
-	}
+	require.NoError(t, err)
 
+	var gotUserID uuid.UUID
 	handler := Logger(Auth(validator, cookieName)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := auth.GetUserID(r.Context()); got != userID {
-			t.Errorf("user ID in handler = %v, want %v", got, userID)
-		}
+		gotUserID = auth.GetUserID(r.Context())
 		w.WriteHeader(http.StatusNoContent)
 	})))
 
@@ -262,13 +243,11 @@ func TestAuthAddsUserIDToAccessLogWithoutSeparateLog(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
+	require.Equal(t, userID, gotUserID)
+
 	entries := decodeLogEntries(t, buf)
-	if len(entries) != 1 {
-		t.Fatalf("got %d log entries, want only the access log", len(entries))
-	}
-	if entries[0]["user_id"] != userID.String() {
-		t.Fatalf("user_id = %v, want %s", entries[0]["user_id"], userID)
-	}
+	require.Len(t, entries, 1)
+	require.Equal(t, userID.String(), entries[0]["user_id"])
 }
 
 func TestLogger5xxDoesNotLogRawError(t *testing.T) {
@@ -287,21 +266,16 @@ func TestLogger5xxDoesNotLogRawError(t *testing.T) {
 	handler.ServeHTTP(recorder, request)
 
 	entries := accessLogEntries(t, buf)
-	if len(entries) != 1 {
-		t.Fatalf("got %d access log entries, want 1", len(entries))
-	}
-	if entries[0]["error"] != nil {
-		t.Fatalf("raw error attribute is present: %v", entries[0]["error"])
-	}
-	if errorType, ok := entries[0]["error_type"].(string); !ok || errorType == "" {
-		t.Fatal("error_type is missing")
-	}
+	require.Len(t, entries, 1)
+	require.Nil(t, entries[0]["error"])
+
+	errorType, ok := entries[0]["error_type"].(string)
+	require.True(t, ok, "error_type is missing")
+	require.NotEmpty(t, errorType)
 
 	output := buf.String()
 	for _, pii := range []string{"alice", "secret-chat", "private-message", "login="} {
-		if strings.Contains(output, pii) {
-			t.Fatalf("access log contains PII %q: %s", pii, output)
-		}
+		require.NotContains(t, output, pii)
 	}
 }
 
@@ -319,12 +293,8 @@ func TestLoggerUsesMatchedRoutePattern(t *testing.T) {
 	handler.ServeHTTP(recorder, request)
 
 	entries := accessLogEntries(t, buf)
-	if len(entries) != 1 {
-		t.Fatalf("got %d access log entries, want 1", len(entries))
-	}
-	if entries[0]["route"] != "GET /chats/{chatId}" {
-		t.Fatalf("route = %v, want GET /chats/{chatId}", entries[0]["route"])
-	}
+	require.Len(t, entries, 1)
+	require.Equal(t, "GET /chats/{chatId}", entries[0]["route"])
 }
 
 func TestLoggerRequestIDHeader(t *testing.T) {
@@ -340,17 +310,11 @@ func TestLoggerRequestIDHeader(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, request)
 
-		if got := recorder.Header().Get("X-Request-ID"); got != incoming.String() {
-			t.Fatalf("X-Request-ID = %q, want %q", got, incoming)
-		}
+		require.Equal(t, incoming.String(), recorder.Header().Get("X-Request-ID"))
 
 		entries := accessLogEntries(t, buf)
-		if len(entries) != 1 {
-			t.Fatalf("got %d access log entries, want 1", len(entries))
-		}
-		if entries[0]["request_id"] != incoming.String() {
-			t.Fatalf("request_id = %v, want %s", entries[0]["request_id"], incoming)
-		}
+		require.Len(t, entries, 1)
+		require.Equal(t, incoming.String(), entries[0]["request_id"])
 	})
 
 	t.Run("invalid incoming request id", func(t *testing.T) {
@@ -365,17 +329,12 @@ func TestLoggerRequestIDHeader(t *testing.T) {
 		handler.ServeHTTP(recorder, request)
 
 		responseRequestID := recorder.Header().Get("X-Request-ID")
-		if _, err := uuid.Parse(responseRequestID); err != nil {
-			t.Fatalf("X-Request-ID %q is not a UUID: %v", responseRequestID, err)
-		}
+		_, err := uuid.Parse(responseRequestID)
+		require.NoError(t, err)
 
 		entries := accessLogEntries(t, buf)
-		if len(entries) != 1 {
-			t.Fatalf("got %d access log entries, want 1", len(entries))
-		}
-		if entries[0]["request_id"] != responseRequestID {
-			t.Fatalf("request_id = %v, want %s", entries[0]["request_id"], responseRequestID)
-		}
+		require.Len(t, entries, 1)
+		require.Equal(t, responseRequestID, entries[0]["request_id"])
 	})
 }
 
@@ -400,9 +359,7 @@ func TestLimitRateDoesNotLogAllowedRequestsAndLogs429(t *testing.T) {
 		handler.ServeHTTP(recorder, request)
 
 		entries := decodeLogEntries(t, buf)
-		if len(entries) != 1 {
-			t.Fatalf("got %d log entries, want only the access log", len(entries))
-		}
+		require.Len(t, entries, 1)
 	})
 
 	t.Run("429 is warn with trusted client ip and limit", func(t *testing.T) {
@@ -427,26 +384,14 @@ func TestLimitRateDoesNotLogAllowedRequestsAndLogs429(t *testing.T) {
 		handler.ServeHTTP(recorder, request)
 
 		entries := accessLogEntries(t, buf)
-		if len(entries) != 1 {
-			t.Fatalf("got %d access log entries, want 1", len(entries))
-		}
+		require.Len(t, entries, 1)
 
 		entry := entries[0]
-		if entry["level"] != "WARN" {
-			t.Fatalf("level = %v, want WARN", entry["level"])
-		}
-		if entry["error_kind"] != "rate_limited" {
-			t.Fatalf("error_kind = %v, want rate_limited", entry["error_kind"])
-		}
-		if entry["client_ip"] != "192.0.2.10" {
-			t.Fatalf("client_ip = %v, want trusted remote address", entry["client_ip"])
-		}
-		if entry["path"] != "/rate" {
-			t.Fatalf("path = %v, want /rate", entry["path"])
-		}
-		if _, ok := entry["limit"]; !ok {
-			t.Fatal("limit is missing")
-		}
+		require.Equal(t, "WARN", entry["level"])
+		require.Equal(t, "rate_limited", entry["error_kind"])
+		require.Equal(t, "192.0.2.10", entry["client_ip"])
+		require.Equal(t, "/rate", entry["path"])
+		require.Contains(t, entry, "limit")
 	})
 }
 
@@ -475,19 +420,13 @@ func TestLoggerWrapperSupportsWebSocketUpgrade(t *testing.T) {
 
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
 	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err != nil {
-		t.Fatalf("websocket dial: %v", err)
-	}
+	require.NoError(t, err)
 	_ = conn.Close()
 
 	<-upgraded
 	<-completed
 
 	entries := accessLogEntries(t, buf)
-	if len(entries) != 1 {
-		t.Fatalf("got %d access log entries, want 1", len(entries))
-	}
-	if status := intField(t, entries[0], "status"); status != http.StatusSwitchingProtocols {
-		t.Fatalf("status = %d, want %d", status, http.StatusSwitchingProtocols)
-	}
+	require.Len(t, entries, 1)
+	require.Equal(t, http.StatusSwitchingProtocols, intField(t, entries[0], "status"))
 }

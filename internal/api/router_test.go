@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	apihandler "github.com/kkonst40/chat-service/internal/api/handler"
 	chathandler "github.com/kkonst40/chat-service/internal/api/handler/chat"
 	messagehandler "github.com/kkonst40/chat-service/internal/api/handler/message"
@@ -150,9 +152,7 @@ func TestRouter_AuthRequired(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/chats", nil))
 
-	if recorder.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401", recorder.Code)
-	}
+	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 }
 
 func TestRouter_Routes(t *testing.T) {
@@ -220,9 +220,7 @@ func TestRouter_Routes(t *testing.T) {
 
 			router.ServeHTTP(recorder, request)
 
-			if recorder.Code != tt.want {
-				t.Fatalf("status = %d, want %d; body=%s", recorder.Code, tt.want, recorder.Body.String())
-			}
+			require.Equal(t, tt.want, recorder.Code, "body=%s", recorder.Body.String())
 		})
 	}
 }
@@ -238,9 +236,7 @@ func TestRouter_NotFoundAndMethodNotAllowed(t *testing.T) {
 
 		router.ServeHTTP(recorder, request)
 
-		if recorder.Code != http.StatusNotFound {
-			t.Fatalf("status = %d, want 404", recorder.Code)
-		}
+		require.Equal(t, http.StatusNotFound, recorder.Code)
 	})
 
 	t.Run("method not allowed", func(t *testing.T) {
@@ -250,9 +246,7 @@ func TestRouter_NotFoundAndMethodNotAllowed(t *testing.T) {
 
 		router.ServeHTTP(recorder, request)
 
-		if recorder.Code != http.StatusMethodNotAllowed {
-			t.Fatalf("status = %d, want 405", recorder.Code)
-		}
+		require.Equal(t, http.StatusMethodNotAllowed, recorder.Code)
 	})
 }
 
@@ -268,9 +262,7 @@ func TestRouter_RequestID(t *testing.T) {
 
 	router.ServeHTTP(recorder, request)
 
-	if got := recorder.Header().Get("X-Request-ID"); got != requestID {
-		t.Fatalf("X-Request-ID = %q, want %q", got, requestID)
-	}
+	require.Equal(t, requestID, recorder.Header().Get("X-Request-ID"))
 }
 
 func TestRouter_AuthFailureHasRequestID(t *testing.T) {
@@ -280,7 +272,5 @@ func TestRouter_AuthFailureHasRequestID(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/chats", nil))
 
-	if got := recorder.Header().Get("X-Request-ID"); got == "" {
-		t.Fatal("X-Request-ID is missing on auth failure")
-	}
+	require.NotEmpty(t, recorder.Header().Get("X-Request-ID"))
 }

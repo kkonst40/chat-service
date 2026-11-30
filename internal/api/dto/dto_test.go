@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/kkonst40/chat-service/internal/api/dto"
 	"github.com/kkonst40/chat-service/internal/api/handler"
 	"github.com/kkonst40/chat-service/internal/domain/model"
@@ -19,29 +21,19 @@ func TestChatResponseJSONTags(t *testing.T) {
 		IsGroup:       true,
 		LastMessageAt: createdAt,
 	})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	require.NoError(t, err)
 
 	var got map[string]any
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	require.NoError(t, json.Unmarshal(data, &got))
 	for _, key := range []string{"id", "name", "isGroup", "lastMessageAt"} {
-		if _, ok := got[key]; !ok {
-			t.Fatalf("missing JSON field %q: %s", key, data)
-		}
+		require.Contains(t, got, key)
 	}
 }
 
 func TestChatsResponseEmptySliceIsArray(t *testing.T) {
 	data, err := json.Marshal(dto.GetChatsResponse{Chats: []dto.GetChatResponse{}})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	if string(data) != `{"chats":[]}` {
-		t.Fatalf("JSON = %s, want empty chats array", data)
-	}
+	require.NoError(t, err)
+	require.JSONEq(t, `{"chats":[]}`, string(data))
 }
 
 func TestMessageResponseJSONTags(t *testing.T) {
@@ -63,18 +55,12 @@ func TestMessageResponseJSONTags(t *testing.T) {
 			UserName: "bob",
 		},
 	})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	require.NoError(t, err)
 
 	var got map[string]any
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	require.NoError(t, json.Unmarshal(data, &got))
 	for _, key := range []string{"id", "userId", "userName", "chatId", "text", "createdAt", "replyTo", "forwardedFrom"} {
-		if _, ok := got[key]; !ok {
-			t.Fatalf("missing JSON field %q: %s", key, data)
-		}
+		require.Contains(t, got, key)
 	}
 }
 
@@ -82,24 +68,18 @@ func TestCreateMessageRequestReplyTo(t *testing.T) {
 	raw := `{"text":"hello","replyToMessageId":"` + testutil.MessageID.String() + `"}`
 
 	var req dto.CreateMessageRequest
-	if err := json.Unmarshal([]byte(raw), &req); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if req.ReplyToMessageID == nil || *req.ReplyToMessageID != testutil.MessageID {
-		t.Fatalf("replyToMessageId = %v, want %v", req.ReplyToMessageID, testutil.MessageID)
-	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &req))
+	require.NotNil(t, req.ReplyToMessageID)
+	require.Equal(t, testutil.MessageID, *req.ReplyToMessageID)
 }
 
 func TestForwardMessageRequest(t *testing.T) {
 	raw := `{"messageId":"` + testutil.MessageID.String() + `"}`
 
 	var req dto.ForwardMessageRequest
-	if err := json.Unmarshal([]byte(raw), &req); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if req.MessageID == nil || *req.MessageID != testutil.MessageID {
-		t.Fatalf("messageId = %v, want %v", req.MessageID, testutil.MessageID)
-	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &req))
+	require.NotNil(t, req.MessageID)
+	require.Equal(t, testutil.MessageID, *req.MessageID)
 }
 
 func TestRequestValidation(t *testing.T) {
@@ -165,12 +145,11 @@ func TestRequestValidation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := validate.Struct(tt.value)
-			if tt.wantErr && err == nil {
-				t.Fatal("expected validation error")
+			if tt.wantErr {
+				require.Error(t, err)
+				return
 			}
-			if !tt.wantErr && err != nil {
-				t.Fatalf("unexpected validation error: %v", err)
-			}
+			require.NoError(t, err)
 		})
 	}
 }
@@ -181,18 +160,10 @@ func TestUserResponseJSONTags(t *testing.T) {
 		ChatID: testutil.ChatID,
 		Role:   string(model.Owner),
 	})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	require.NoError(t, err)
 
 	var got map[string]any
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if got["role"] != "owner" {
-		t.Fatalf("role = %v, want owner", got["role"])
-	}
-	if got["chatId"] != testutil.ChatID.String() {
-		t.Fatalf("chatId = %v, want %s", got["chatId"], testutil.ChatID)
-	}
+	require.NoError(t, json.Unmarshal(data, &got))
+	require.Equal(t, "owner", got["role"])
+	require.Equal(t, testutil.ChatID.String(), got["chatId"])
 }

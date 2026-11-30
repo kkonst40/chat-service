@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/kkonst40/chat-service/internal/api/limit/conntracker"
 	"github.com/kkonst40/chat-service/internal/hub"
 	"github.com/kkonst40/chat-service/internal/service/auth"
@@ -19,9 +21,7 @@ func TestHandleConnection_RejectsConnectionAboveLimit(t *testing.T) {
 
 	handler.HandleConnection(recorder, request)
 
-	if recorder.Code != http.StatusTooManyRequests {
-		t.Fatalf("status = %d, want 429", recorder.Code)
-	}
+	require.Equal(t, http.StatusTooManyRequests, recorder.Code)
 }
 
 func TestHandleConnection_RejectsForeignOrigin(t *testing.T) {
@@ -37,7 +37,5 @@ func TestHandleConnection_RejectsForeignOrigin(t *testing.T) {
 
 	handler.HandleConnection(recorder, request)
 
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", recorder.Code)
-	}
+	require.Equal(t, http.StatusForbidden, recorder.Code)
 }

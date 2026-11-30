@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/kkonst40/chat-service/internal/config"
 )
 
@@ -29,13 +31,9 @@ func TestGetLimiter_AllowBurstAndDeny(t *testing.T) {
 	ipLimiter := limiter.GetLimiter("192.0.2.10")
 
 	for i := 0; i < 3; i++ {
-		if !ipLimiter.Allow() {
-			t.Fatalf("request %d was denied within burst", i)
-		}
+		require.True(t, ipLimiter.Allow(), "request %d was denied within burst", i)
 	}
-	if ipLimiter.Allow() {
-		t.Fatal("request above burst was allowed")
-	}
+	require.False(t, ipLimiter.Allow(), "request above burst was allowed")
 }
 
 func TestGetLimiter_ReturnsSameLimiterForIP(t *testing.T) {
@@ -43,21 +41,15 @@ func TestGetLimiter_ReturnsSameLimiterForIP(t *testing.T) {
 
 	first := limiter.GetLimiter("192.0.2.10")
 	second := limiter.GetLimiter("192.0.2.10")
-	if first != second {
-		t.Fatal("expected the same limiter instance for the same IP")
-	}
+	require.Same(t, first, second)
 
 	other := limiter.GetLimiter("192.0.2.11")
-	if other == first {
-		t.Fatal("different IPs share a limiter")
-	}
+	require.NotSame(t, first, other)
 }
 
 func TestLimit(t *testing.T) {
 	limiter := newTestLimiter(t, 25, 25)
-	if got := limiter.Limit(); got != 25 {
-		t.Fatalf("limit = %v, want 25", got)
-	}
+	require.EqualValues(t, 25, limiter.Limit())
 }
 
 func TestGetLimiter_Concurrent(t *testing.T) {
@@ -92,9 +84,7 @@ func TestCleanupVisitors(t *testing.T) {
 			break
 		}
 	}
-	if shardIndex < 0 {
-		t.Fatal("shard not found")
-	}
+	require.NotEqual(t, -1, shardIndex, "shard not found")
 
 	go limiter.cleanupVisitors(shardIndex, 5*time.Millisecond, time.Millisecond)
 
@@ -114,7 +104,7 @@ func TestCleanupVisitors(t *testing.T) {
 		select {
 		case <-ticker.C:
 		case <-timeout.C:
-			t.Fatal("idle limiter was not cleaned up")
+			require.Fail(t, "idle limiter was not cleaned up")
 		}
 	}
 }

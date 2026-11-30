@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/domain/model"
 	"github.com/kkonst40/chat-service/internal/repository"
 )

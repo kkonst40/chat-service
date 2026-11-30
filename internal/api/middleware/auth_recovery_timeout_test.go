@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/kkonst40/chat-service/internal/config"
 	"github.com/kkonst40/chat-service/internal/service/auth"
 	"github.com/kkonst40/chat-service/internal/testutil"
@@ -23,9 +25,7 @@ func TestAuth_RejectsMissingCookie(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/test", nil))
 
-	if recorder.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusUnauthorized)
-	}
+	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 }
 
 func TestAuth_RejectsInvalidToken(t *testing.T) {
@@ -42,9 +42,7 @@ func TestAuth_RejectsInvalidToken(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
-	if recorder.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusUnauthorized)
-	}
+	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 }
 
 func TestAuth_RejectsExpiredToken(t *testing.T) {
@@ -68,9 +66,7 @@ func TestAuth_RejectsExpiredToken(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
-	if recorder.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusUnauthorized)
-	}
+	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 }
 
 func TestAuth_AcceptsValidToken(t *testing.T) {
@@ -96,12 +92,8 @@ func TestAuth_AcceptsValidToken(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
-	if recorder.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusNoContent)
-	}
-	if gotUserID != testutil.UserID.String() {
-		t.Fatalf("user ID = %q, want %s", gotUserID, testutil.UserID)
-	}
+	require.Equal(t, http.StatusNoContent, recorder.Code)
+	require.Equal(t, testutil.UserID.String(), gotUserID)
 }
 
 func TestRecovery_ReturnsInternalServerError(t *testing.T) {
@@ -112,9 +104,7 @@ func TestRecovery_ReturnsInternalServerError(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/test", nil))
 
-	if recorder.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusInternalServerError)
-	}
+	require.Equal(t, http.StatusInternalServerError, recorder.Code)
 }
 
 func TestTimeout_ReturnsServiceUnavailable(t *testing.T) {
@@ -131,7 +121,5 @@ func TestTimeout_ReturnsServiceUnavailable(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/test", nil))
 
-	if recorder.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusServiceUnavailable)
-	}
+	require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
 }

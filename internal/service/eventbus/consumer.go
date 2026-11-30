@@ -2,15 +2,20 @@ package eventbus
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/config"
 	"github.com/segmentio/kafka-go"
 )
+
+// errPoisonMessage marks a message that can never be processed (malformed
+// JSON, unsupported schema version/type, invalid payload). Such messages are
+// logged and committed so they do not block the partition forever.
+var errPoisonMessage = errors.New("poison message")
 
 type UserLoginCache interface {
 	GetUserLogins(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]string, error)
@@ -22,10 +27,7 @@ type Consumer struct {
 	loginCache UserLoginCache
 }
 
-const (
-	topicConsumerGroup = "iapp-consumer-group"
-	topicUserEvents    = "user-events"
-)
+const topicConsumerGroup = "iapp-consumer-group"
 
 func NewConsumer(cfg *config.Config, userLoginCache UserLoginCache) *Consumer {
 	return &Consumer{
@@ -63,6 +65,7 @@ func (c *Consumer) Run(ctx context.Context) {
 			"topic", msg.Topic,
 			"partition", msg.Partition,
 			"offset", msg.Offset,
+			"key", string(msg.Key),
 			"value_bytes", len(msg.Value),
 		)
 
@@ -72,9 +75,16 @@ func (c *Consumer) Run(ctx context.Context) {
 				"topic", msg.Topic,
 				"partition", msg.Partition,
 				"offset", msg.Offset,
+				"key", string(msg.Key),
 				"error", err,
 			)
-			continue
+
+			// Transient failures (for example Redis is down) are not
+			// committed, so they can be replayed after a restart. Poison
+			// messages are committed below and therefore skipped.
+			if !errors.Is(err, errPoisonMessage) {
+				continue
+			}
 		}
 
 		commitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -92,25 +102,44 @@ func (c *Consumer) Run(ctx context.Context) {
 }
 
 func (c *Consumer) handleMessage(ctx context.Context, data []byte) error {
-	var event eventMessage
-	if err := json.Unmarshal(data, &event); err != nil {
-		slog.Error("event_message_unmarshal_failed", "error", err)
-		return err
+	envelope, err := decodeEvent(data)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errPoisonMessage, err)
 	}
 
-	switch event.Type {
+	switch envelope.Type {
 	case eventTypeLoginUpdate:
-		var p loginUpdatePayload
-		json.Unmarshal(event.Payload, &p)
-
-		if err := c.loginCache.SetUserLogins(ctx, map[uuid.UUID]string{p.UserID: p.Login}); err != nil {
-			slog.Error("user login cache SetUserLogins error", "error", err)
-			return err
+		var payload loginUpdatePayload
+		if err := envelope.payloadAs(&payload); err != nil {
+			return fmt.Errorf("%w: %w", errPoisonMessage, err)
 		}
 
+		if err := c.loginCache.SetUserLogins(ctx, map[uuid.UUID]string{
+			payload.UserID: payload.Login,
+		}); err != nil {
+			return fmt.Errorf("set user login cache: %w", err)
+		}
+
+		slog.DebugContext(
+			ctx,
+			"user_login_cache_updated",
+			"event_id", envelope.ID,
+			"user_id", payload.UserID,
+		)
+
+	case eventTypeSessionInvalidation:
+		// Invalidation handling is intentionally not implemented yet. The
+		// event is still part of the contract, so it must not be treated as
+		// malformed and must not block the consumer.
+		slog.DebugContext(
+			ctx,
+			"kafka_event_not_handled",
+			"event_id", envelope.ID,
+			"type", envelope.Type,
+		)
+
 	default:
-		slog.Error("unknown event", "type", event.Type)
-		return fmt.Errorf("unknown event type")
+		return fmt.Errorf("%w: unexpected event type %q", errPoisonMessage, envelope.Type)
 	}
 
 	return nil

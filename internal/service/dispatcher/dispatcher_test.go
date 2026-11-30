@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/testutil"
 )
@@ -34,15 +36,9 @@ func TestPublish_ExplicitRecipients(t *testing.T) {
 	dispatcher.Publish(e, testutil.UserID, testutil.OtherUserID)
 
 	broadcasts := broadcaster.Broadcasts()
-	if len(broadcasts) != 1 {
-		t.Fatalf("broadcasts = %d, want 1", len(broadcasts))
-	}
-	if len(broadcasts[0].UserIDs) != 2 {
-		t.Fatalf("recipients = %v, want 2", broadcasts[0].UserIDs)
-	}
-	if repo.calls != 0 {
-		t.Fatalf("fallback lookup was called %d times, want 0", repo.calls)
-	}
+	require.Len(t, broadcasts, 1)
+	require.Len(t, broadcasts[0].UserIDs, 2)
+	require.Zero(t, repo.calls, "fallback lookup must not be called")
 }
 
 func TestPublish_FallbackLookup(t *testing.T) {
@@ -57,16 +53,10 @@ func TestPublish_FallbackLookup(t *testing.T) {
 
 	dispatcher.Publish(e)
 
-	if repo.calls != 1 {
-		t.Fatalf("fallback lookup calls = %d, want 1", repo.calls)
-	}
+	require.Equal(t, 1, repo.calls)
 	broadcasts := broadcaster.Broadcasts()
-	if len(broadcasts) != 1 {
-		t.Fatalf("broadcasts = %d, want 1", len(broadcasts))
-	}
-	if len(broadcasts[0].UserIDs) != 2 {
-		t.Fatalf("recipients = %v, want 2", broadcasts[0].UserIDs)
-	}
+	require.Len(t, broadcasts, 1)
+	require.Len(t, broadcasts[0].UserIDs, 2)
 }
 
 func TestPublish_FallbackLookupErrorIsSwallowed(t *testing.T) {
@@ -78,10 +68,6 @@ func TestPublish_FallbackLookupErrorIsSwallowed(t *testing.T) {
 	dispatcher.Publish(e)
 
 	broadcasts := broadcaster.Broadcasts()
-	if len(broadcasts) != 1 {
-		t.Fatalf("broadcasts = %d, want 1", len(broadcasts))
-	}
-	if len(broadcasts[0].UserIDs) != 0 {
-		t.Fatalf("recipients = %v, want empty on lookup error", broadcasts[0].UserIDs)
-	}
+	require.Len(t, broadcasts, 1)
+	require.Empty(t, broadcasts[0].UserIDs, "recipients must be empty on lookup error")
 }

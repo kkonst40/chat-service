@@ -4,9 +4,11 @@ import (
 	"context"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/kkonst40/chat-service/internal/config"
 	"github.com/kkonst40/chat-service/internal/testutil"
 )
@@ -44,12 +46,8 @@ func TestValidateToken_ValidToken(t *testing.T) {
 	token := testutil.SignToken(t, validTokenOptions())
 
 	got, err := validator.ValidateToken(token)
-	if err != nil {
-		t.Fatalf("ValidateToken: %v", err)
-	}
-	if got != testutil.UserID {
-		t.Fatalf("user ID = %v, want %v", got, testutil.UserID)
-	}
+	require.NoError(t, err)
+	require.Equal(t, testutil.UserID, got)
 }
 
 func TestValidateToken_RejectsExpiredToken(t *testing.T) {
@@ -58,9 +56,7 @@ func TestValidateToken_RejectsExpiredToken(t *testing.T) {
 	opts.ExpiresAt = time.Now().Add(-time.Minute)
 
 	_, err := validator.ValidateToken(testutil.SignToken(t, opts))
-	if err == nil {
-		t.Fatal("expected an error")
-	}
+	require.Error(t, err)
 }
 
 func TestValidateToken_RejectsWrongAlgorithm(t *testing.T) {
@@ -69,9 +65,7 @@ func TestValidateToken_RejectsWrongAlgorithm(t *testing.T) {
 	opts.SigningAlg = jwt.SigningMethodHS512
 
 	_, err := validator.ValidateToken(testutil.SignToken(t, opts))
-	if err == nil {
-		t.Fatal("expected an error")
-	}
+	require.Error(t, err)
 }
 
 func TestValidateToken_RejectsWrongSignature(t *testing.T) {
@@ -80,9 +74,7 @@ func TestValidateToken_RejectsWrongSignature(t *testing.T) {
 	opts.Secret = "other-secret"
 
 	_, err := validator.ValidateToken(testutil.SignToken(t, opts))
-	if err == nil {
-		t.Fatal("expected an error")
-	}
+	require.Error(t, err)
 }
 
 func TestValidateToken_RejectsWrongIssuer(t *testing.T) {
@@ -91,9 +83,7 @@ func TestValidateToken_RejectsWrongIssuer(t *testing.T) {
 	opts.Issuer = "other-issuer"
 
 	_, err := validator.ValidateToken(testutil.SignToken(t, opts))
-	if err == nil {
-		t.Fatal("expected an error")
-	}
+	require.Error(t, err)
 }
 
 func TestValidateToken_RejectsWrongAudience(t *testing.T) {
@@ -102,12 +92,10 @@ func TestValidateToken_RejectsWrongAudience(t *testing.T) {
 	opts.Audience = "other-audience"
 
 	_, err := validator.ValidateToken(testutil.SignToken(t, opts))
-	if err == nil {
-		t.Fatal("expected an error")
-	}
+	require.Error(t, err)
 }
 
-// The current contract returns uuid.Nil for a cryptographically valid token
+// The current contract returns uuid.Nil() for a cryptographically valid token
 // without an id claim. This documents the existing behavior; tightening it
 // belongs to the auth/security regression phase.
 func TestValidateToken_MissingIDReturnsNil(t *testing.T) {
@@ -120,12 +108,8 @@ func TestValidateToken_MissingIDReturnsNil(t *testing.T) {
 	}, testSecret, jwt.SigningMethodHS256)
 
 	got, err := validator.ValidateToken(token)
-	if err != nil {
-		t.Fatalf("ValidateToken: %v", err)
-	}
-	if got != uuid.Nil {
-		t.Fatalf("user ID = %v, want uuid.Nil", got)
-	}
+	require.NoError(t, err)
+	require.Equal(t, uuid.Nil(), got)
 }
 
 func TestValidateToken_MissingSessionIDIsCurrentlyAccepted(t *testing.T) {
@@ -138,18 +122,12 @@ func TestValidateToken_MissingSessionIDIsCurrentlyAccepted(t *testing.T) {
 	}, testSecret, jwt.SigningMethodHS256)
 
 	got, err := validator.ValidateToken(token)
-	if err != nil {
-		t.Fatalf("ValidateToken: %v", err)
-	}
-	if got != testutil.UserID {
-		t.Fatalf("user ID = %v, want %v", got, testutil.UserID)
-	}
+	require.NoError(t, err)
+	require.Equal(t, testutil.UserID, got)
 }
 
 func TestUserIDContextRoundTrip(t *testing.T) {
 	ctx := ContextWithUserID(context.Background(), testutil.UserID)
 
-	if got := GetUserID(ctx); got != testutil.UserID {
-		t.Fatalf("user ID = %v, want %v", got, testutil.UserID)
-	}
+	require.Equal(t, testutil.UserID, GetUserID(ctx))
 }

@@ -3,8 +3,7 @@ package requestinfo
 import (
 	"context"
 	"sync"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
 type ctxKey struct{}
@@ -47,7 +46,7 @@ func (i *Info) RequestID() string {
 }
 
 func (i *Info) SetUserID(userID uuid.UUID) {
-	if userID == uuid.Nil {
+	if userID == uuid.Nil() {
 		return
 	}
 

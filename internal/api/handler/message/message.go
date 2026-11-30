@@ -6,9 +6,9 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"uuid"
 
 	"github.com/go-playground/validator/v10"
-	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/api/dto"
 	"github.com/kkonst40/chat-service/internal/api/handler"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
@@ -36,7 +36,7 @@ func New(newMessageService MessageService, validate *validator.Validate) *Handle
 	}
 }
 
-var defaultFrom = uuid.Nil
+var defaultFrom = uuid.Nil()
 
 const (
 	defaultCount int64 = 20

@@ -2,8 +2,8 @@ package dispatcher
 
 import (
 	"context"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/domain/event"
 )
 

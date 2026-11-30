@@ -3,8 +3,8 @@ package middleware
 import (
 	"fmt"
 	"net/http"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/api/handler"
 	"github.com/kkonst40/chat-service/internal/api/requestinfo"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"

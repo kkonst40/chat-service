@@ -2,9 +2,9 @@ package auth
 
 import (
 	"context"
+	"uuid"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/config"
 )
 
@@ -58,11 +58,11 @@ func (v *TokenValidator) ValidateToken(tokenString string) (uuid.UUID, error) {
 	)
 
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil(), err
 	}
 
 	if !token.Valid {
-		return uuid.Nil, jwt.ErrTokenInvalidClaims
+		return uuid.Nil(), jwt.ErrTokenInvalidClaims
 	}
 
 	return claims.ID, nil

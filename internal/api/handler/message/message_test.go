@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	apihandler "github.com/kkonst40/chat-service/internal/api/handler"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/domain/model"
@@ -90,12 +92,10 @@ func TestGetChatMessages(t *testing.T) {
 
 	handler.GetChatMessages(recorder, request)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", recorder.Code)
-	}
-	if service.lastChatID != testutil.ChatID || service.lastCount != 5 || service.lastUserID != testutil.UserID {
-		t.Fatalf("service args = chat=%s count=%d user=%s", service.lastChatID, service.lastCount, service.lastUserID)
-	}
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Equal(t, testutil.ChatID, service.lastChatID)
+	require.Equal(t, int64(5), service.lastCount)
+	require.Equal(t, testutil.UserID, service.lastUserID)
 
 	var response struct {
 		Messages []struct {
@@ -103,12 +103,9 @@ func TestGetChatMessages(t *testing.T) {
 			Text string    `json:"text"`
 		} `json:"messages"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if len(response.Messages) != 1 || response.Messages[0].Text != "hello" {
-		t.Fatalf("response = %#v", response)
-	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+	require.Len(t, response.Messages, 1)
+	require.Equal(t, "hello", response.Messages[0].Text)
 }
 
 func TestGetChatMessages_InvalidUUID(t *testing.T) {
@@ -119,9 +116,7 @@ func TestGetChatMessages_InvalidUUID(t *testing.T) {
 
 	handler.GetChatMessages(recorder, request)
 
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", recorder.Code)
-	}
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
 }
 
 func TestGetChatMessages_FromAndDefaultCount(t *testing.T) {
@@ -137,15 +132,9 @@ func TestGetChatMessages_FromAndDefaultCount(t *testing.T) {
 
 	handler.GetChatMessages(recorder, request)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", recorder.Code)
-	}
-	if service.lastFrom != testutil.MessageID {
-		t.Fatalf("from = %s, want %s", service.lastFrom, testutil.MessageID)
-	}
-	if service.lastCount != defaultCount {
-		t.Fatalf("count = %d, want %d", service.lastCount, defaultCount)
-	}
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Equal(t, testutil.MessageID, service.lastFrom)
+	require.Equal(t, defaultCount, service.lastCount)
 }
 
 func TestGetChatMessages_ServiceError(t *testing.T) {
@@ -156,9 +145,7 @@ func TestGetChatMessages_ServiceError(t *testing.T) {
 
 	handler.GetChatMessages(recorder, request)
 
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", recorder.Code)
-	}
+	require.Equal(t, http.StatusNotFound, recorder.Code)
 }
 
 func TestCreateMessage(t *testing.T) {
@@ -170,12 +157,9 @@ func TestCreateMessage(t *testing.T) {
 
 	handler.CreateMessage(recorder, request)
 
-	if recorder.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want 204", recorder.Code)
-	}
-	if service.lastText != "hello" || service.lastUserID != testutil.UserID {
-		t.Fatalf("service args = text=%q user=%s", service.lastText, service.lastUserID)
-	}
+	require.Equal(t, http.StatusNoContent, recorder.Code)
+	require.Equal(t, "hello", service.lastText)
+	require.Equal(t, testutil.UserID, service.lastUserID)
 }
 
 func TestGetChatMessages_ReplyTo(t *testing.T) {
@@ -194,9 +178,7 @@ func TestGetChatMessages_ReplyTo(t *testing.T) {
 
 	handler.GetChatMessages(recorder, request)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", recorder.Code)
-	}
+	require.Equal(t, http.StatusOK, recorder.Code)
 
 	var response struct {
 		Messages []struct {
@@ -208,17 +190,12 @@ func TestGetChatMessages_ReplyTo(t *testing.T) {
 			} `json:"replyTo"`
 		} `json:"messages"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if len(response.Messages) != 1 || response.Messages[0].ReplyTo == nil {
-		t.Fatalf("response = %#v", response)
-	}
-	if response.Messages[0].ReplyTo.UserID != testutil.OtherUserID ||
-		response.Messages[0].ReplyTo.UserName != "bob" ||
-		response.Messages[0].ReplyTo.Text != "original" {
-		t.Fatalf("replyTo = %+v", response.Messages[0].ReplyTo)
-	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+	require.Len(t, response.Messages, 1)
+	require.NotNil(t, response.Messages[0].ReplyTo)
+	require.Equal(t, testutil.OtherUserID, response.Messages[0].ReplyTo.UserID)
+	require.Equal(t, "bob", response.Messages[0].ReplyTo.UserName)
+	require.Equal(t, "original", response.Messages[0].ReplyTo.Text)
 }
 
 func TestCreateMessageWithReply(t *testing.T) {
@@ -231,12 +208,9 @@ func TestCreateMessageWithReply(t *testing.T) {
 
 	handler.CreateMessage(recorder, request)
 
-	if recorder.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want 204", recorder.Code)
-	}
-	if service.lastReplyToMessageID == nil || *service.lastReplyToMessageID != testutil.MessageID {
-		t.Fatalf("replyToMessageId = %v, want %v", service.lastReplyToMessageID, testutil.MessageID)
-	}
+	require.Equal(t, http.StatusNoContent, recorder.Code)
+	require.NotNil(t, service.lastReplyToMessageID)
+	require.Equal(t, testutil.MessageID, *service.lastReplyToMessageID)
 }
 
 func TestCreateMessage_Validation(t *testing.T) {
@@ -258,9 +232,7 @@ func TestCreateMessage_Validation(t *testing.T) {
 
 			handler.CreateMessage(recorder, request)
 
-			if recorder.Code != http.StatusBadRequest {
-				t.Fatalf("status = %d, want 400", recorder.Code)
-			}
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
 		})
 	}
 }
@@ -273,9 +245,7 @@ func TestCreateMessage_InvalidUUID(t *testing.T) {
 
 	handler.CreateMessage(recorder, request)
 
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", recorder.Code)
-	}
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
 }
 
 func TestCreateMessage_ServiceError(t *testing.T) {
@@ -286,9 +256,7 @@ func TestCreateMessage_ServiceError(t *testing.T) {
 
 	handler.CreateMessage(recorder, request)
 
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", recorder.Code)
-	}
+	require.Equal(t, http.StatusForbidden, recorder.Code)
 }
 
 func TestGetChatMessages_ForwardedFrom(t *testing.T) {
@@ -302,9 +270,7 @@ func TestGetChatMessages_ForwardedFrom(t *testing.T) {
 
 	handler.GetChatMessages(recorder, request)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", recorder.Code)
-	}
+	require.Equal(t, http.StatusOK, recorder.Code)
 
 	var response struct {
 		Messages []struct {
@@ -314,16 +280,11 @@ func TestGetChatMessages_ForwardedFrom(t *testing.T) {
 			} `json:"forwardedFrom"`
 		} `json:"messages"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if len(response.Messages) != 1 || response.Messages[0].ForwardedFrom == nil {
-		t.Fatalf("response = %#v", response)
-	}
-	if response.Messages[0].ForwardedFrom.UserID != testutil.OtherUserID ||
-		response.Messages[0].ForwardedFrom.UserName != "bob" {
-		t.Fatalf("forwardedFrom = %+v", response.Messages[0].ForwardedFrom)
-	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+	require.Len(t, response.Messages, 1)
+	require.NotNil(t, response.Messages[0].ForwardedFrom)
+	require.Equal(t, testutil.OtherUserID, response.Messages[0].ForwardedFrom.UserID)
+	require.Equal(t, "bob", response.Messages[0].ForwardedFrom.UserName)
 }
 
 func TestForwardMessage(t *testing.T) {
@@ -336,19 +297,10 @@ func TestForwardMessage(t *testing.T) {
 
 	handler.ForwardMessage(recorder, request)
 
-	if recorder.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want 204", recorder.Code)
-	}
-	if service.lastUserID != testutil.UserID ||
-		service.lastChatID != testutil.ChatID ||
-		service.lastSourceMessageID != testutil.MessageID {
-		t.Fatalf(
-			"service args = user=%s chat=%s source=%s",
-			service.lastUserID,
-			service.lastChatID,
-			service.lastSourceMessageID,
-		)
-	}
+	require.Equal(t, http.StatusNoContent, recorder.Code)
+	require.Equal(t, testutil.UserID, service.lastUserID)
+	require.Equal(t, testutil.ChatID, service.lastChatID)
+	require.Equal(t, testutil.MessageID, service.lastSourceMessageID)
 }
 
 func TestForwardMessage_Validation(t *testing.T) {
@@ -370,9 +322,7 @@ func TestForwardMessage_Validation(t *testing.T) {
 
 			handler.ForwardMessage(recorder, request)
 
-			if recorder.Code != http.StatusBadRequest {
-				t.Fatalf("status = %d, want 400", recorder.Code)
-			}
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
 		})
 	}
 }
@@ -386,9 +336,7 @@ func TestForwardMessage_ServiceError(t *testing.T) {
 
 	handler.ForwardMessage(recorder, request)
 
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", recorder.Code)
-	}
+	require.Equal(t, http.StatusNotFound, recorder.Code)
 }
 
 func TestUpdateMessage(t *testing.T) {
@@ -400,12 +348,8 @@ func TestUpdateMessage(t *testing.T) {
 
 	handler.UpdateMessage(recorder, request)
 
-	if recorder.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want 204", recorder.Code)
-	}
-	if service.lastText != "edited" {
-		t.Fatalf("text = %q, want edited", service.lastText)
-	}
+	require.Equal(t, http.StatusNoContent, recorder.Code)
+	require.Equal(t, "edited", service.lastText)
 }
 
 func TestUpdateMessage_InvalidUUID(t *testing.T) {
@@ -416,9 +360,7 @@ func TestUpdateMessage_InvalidUUID(t *testing.T) {
 
 	handler.UpdateMessage(recorder, request)
 
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", recorder.Code)
-	}
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
 }
 
 func TestDeleteMessage(t *testing.T) {
@@ -429,9 +371,7 @@ func TestDeleteMessage(t *testing.T) {
 
 	handler.DeleteMessage(recorder, request)
 
-	if recorder.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want 204", recorder.Code)
-	}
+	require.Equal(t, http.StatusNoContent, recorder.Code)
 }
 
 func TestDeleteMessage_InvalidUUID(t *testing.T) {
@@ -442,7 +382,5 @@ func TestDeleteMessage_InvalidUUID(t *testing.T) {
 
 	handler.DeleteMessage(recorder, request)
 
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", recorder.Code)
-	}
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
 }

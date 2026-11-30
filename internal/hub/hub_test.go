@@ -4,8 +4,10 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/testutil"
 )
@@ -22,19 +24,14 @@ func TestRegisterUnregister(t *testing.T) {
 	conn := newTestUserConn(1)
 
 	h.Register(testutil.UserID, conn)
-	if len(h.users[testutil.UserID]) != 1 {
-		t.Fatalf("registered connections = %d, want 1", len(h.users[testutil.UserID]))
-	}
+	require.Len(t, h.users[testutil.UserID], 1)
 
 	h.Register(testutil.UserID, conn)
-	if len(h.users[testutil.UserID]) != 1 {
-		t.Fatalf("duplicate register created %d connections, want 1", len(h.users[testutil.UserID]))
-	}
+	require.Len(t, h.users[testutil.UserID], 1)
 
 	h.Unregister(testutil.UserID, conn)
-	if _, ok := h.users[testutil.UserID]; ok {
-		t.Fatal("user entry was not removed")
-	}
+	_, ok := h.users[testutil.UserID]
+	require.False(t, ok)
 }
 
 func TestBroadcastToMultipleConnections(t *testing.T) {
@@ -50,11 +47,10 @@ func TestBroadcastToMultipleConnections(t *testing.T) {
 	for _, conn := range []*UserConn{first, second} {
 		select {
 		case got := <-conn.send:
-			if got.Type != want.Type || got.ChatID != want.ChatID {
-				t.Fatalf("event = %#v, want %#v", got, want)
-			}
+			require.Equal(t, want.Type, got.Type)
+			require.Equal(t, want.ChatID, got.ChatID)
 		default:
-			t.Fatal("connection did not receive the event")
+			require.Fail(t, "connection did not receive the event")
 		}
 	}
 }
@@ -69,7 +65,7 @@ func TestBroadcastSlowClientClosesDoneOnce(t *testing.T) {
 	select {
 	case <-conn.done:
 	default:
-		t.Fatal("slow client done channel was not closed")
+		require.Fail(t, "slow client done channel was not closed")
 	}
 
 	h.BroadcastToUsers([]uuid.UUID{testutil.UserID}, testutil.NewEvent(event.CreateMsg, testutil.ChatID, nil))
@@ -98,7 +94,7 @@ func TestBroadcastConcurrentSlowClient(t *testing.T) {
 	select {
 	case <-conn.done:
 	default:
-		t.Fatal("slow client done channel was not closed by concurrent broadcasts")
+		require.Fail(t, "slow client done channel was not closed by concurrent broadcasts")
 	}
 }
 
@@ -124,17 +120,13 @@ func TestShutdownClosesRegisteredConnections(t *testing.T) {
 	conn := newTestUserConn(1)
 	h.Register(testutil.UserID, conn)
 
-	if err := h.Shutdown(context.Background()); err != nil {
-		t.Fatalf("shutdown error: %v", err)
-	}
+	require.NoError(t, h.Shutdown(context.Background()))
 
 	select {
 	case <-conn.done:
 	default:
-		t.Fatal("connection done channel was not closed")
+		require.Fail(t, "connection done channel was not closed")
 	}
 
-	if err := h.Shutdown(context.Background()); err != nil {
-		t.Fatalf("repeated shutdown error: %v", err)
-	}
+	require.NoError(t, h.Shutdown(context.Background()))
 }

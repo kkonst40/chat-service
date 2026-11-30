@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
@@ -114,10 +114,7 @@ func (s *Service) GetUserChats(ctx context.Context, userID uuid.UUID, filter mod
 func (s *Service) CreateGroupChat(ctx context.Context, name string, userNames []string, requesterID uuid.UUID) (model.Chat, error) {
 	slog.DebugContext(ctx, "chatService.CreateChat")
 
-	newID, err := uuid.NewV7()
-	if err != nil {
-		return model.Chat{}, fmt.Errorf("%w: generating uuid: %w", errs.ErrInternal, err)
-	}
+	newID := uuid.NewV7()
 
 	chat := model.Chat{
 		ID:            newID,
@@ -170,10 +167,7 @@ func (s *Service) CreateGroupChat(ctx context.Context, name string, userNames []
 func (s *Service) CreatePersonalChat(ctx context.Context, userID1 uuid.UUID, userName2 string) (model.Chat, error) {
 	slog.DebugContext(ctx, "chatService.CreatePersonalChat", "user_id", userID1)
 
-	newID, err := uuid.NewV7()
-	if err != nil {
-		return model.Chat{}, fmt.Errorf("%w: generating uuid: %w", errs.ErrInternal, err)
-	}
+	newID := uuid.NewV7()
 
 	chat := model.Chat{
 		ID:            newID,

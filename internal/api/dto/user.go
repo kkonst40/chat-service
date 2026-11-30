@@ -1,7 +1,8 @@
 package dto
 
 import (
-	"github.com/google/uuid"
+	"uuid"
+
 	"github.com/kkonst40/chat-service/internal/domain/model"
 )
 

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/service/logger"
 )
@@ -18,9 +20,7 @@ import (
 func TestWriteErrorFallbackDoesNotLogRawError(t *testing.T) {
 	var buf bytes.Buffer
 	log, err := logger.New("prod", &buf)
-	if err != nil {
-		t.Fatalf("logger.New: %v", err)
-	}
+	require.NoError(t, err)
 
 	previous := slog.Default()
 	slog.SetDefault(log)
@@ -35,33 +35,22 @@ func TestWriteErrorFallbackDoesNotLogRawError(t *testing.T) {
 		fmt.Errorf("%w: login=alice chat_name=secret-chat text=private-message", errs.ErrInternal),
 	)
 
-	if recorder.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusInternalServerError)
-	}
+	require.Equal(t, http.StatusInternalServerError, recorder.Code)
 
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	if len(lines) != 1 {
-		t.Fatalf("got %d log lines, want 1", len(lines))
-	}
+	require.Len(t, lines, 1)
 
 	var entry map[string]any
-	if err := json.Unmarshal([]byte(lines[0]), &entry); err != nil {
-		t.Fatalf("log line is not valid JSON: %v", err)
-	}
-	if entry["msg"] != "http_error" {
-		t.Fatalf("msg = %v, want http_error", entry["msg"])
-	}
-	if entry["error"] != nil {
-		t.Fatalf("raw error attribute is present: %v", entry["error"])
-	}
-	if errorType, ok := entry["error_type"].(string); !ok || errorType == "" {
-		t.Fatal("error_type is missing")
-	}
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &entry))
+	require.Equal(t, "http_error", entry["msg"])
+	require.Nil(t, entry["error"])
+
+	errorType, ok := entry["error_type"].(string)
+	require.True(t, ok, "error_type is missing")
+	require.NotEmpty(t, errorType)
 
 	output := buf.String()
 	for _, pii := range []string{"alice", "secret-chat", "private-message", "login="} {
-		if strings.Contains(output, pii) {
-			t.Fatalf("fallback log contains PII %q: %s", pii, output)
-		}
+		require.NotContains(t, output, pii)
 	}
 }

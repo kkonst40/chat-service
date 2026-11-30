@@ -8,8 +8,7 @@ import (
 	"os"
 	"runtime/debug"
 	"strings"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
 const serviceName = "chat-service"

@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/api/requestinfo"
 	"github.com/kkonst40/chat-service/internal/service/logger"
 )
@@ -112,15 +112,10 @@ func accessLevel(status int) slog.Level {
 func requestIDForRequest(r *http.Request) uuid.UUID {
 	if rawRequestID := r.Header.Get("X-Request-ID"); rawRequestID != "" {
 		requestID, err := uuid.Parse(rawRequestID)
-		if err == nil && requestID != uuid.Nil {
+		if err == nil && requestID != uuid.Nil() {
 			return requestID
 		}
 	}
 
-	requestID, err := uuid.NewV7()
-	if err == nil {
-		return requestID
-	}
-
-	return uuid.New()
+	return uuid.NewV7()
 }

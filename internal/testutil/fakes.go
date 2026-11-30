@@ -3,8 +3,8 @@ package testutil
 import (
 	"context"
 	"sync"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/domain/event"
 )
 
