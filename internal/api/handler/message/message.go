@@ -23,7 +23,8 @@ type Handler struct {
 
 type MessageService interface {
 	GetChatMessages(ctx context.Context, chatID uuid.UUID, from uuid.UUID, count int64, requesterID uuid.UUID) ([]model.Message, error)
-	CreateMessage(ctx context.Context, userID uuid.UUID, chatID uuid.UUID, text string) (*model.Message, error)
+	CreateMessage(ctx context.Context, userID uuid.UUID, chatID uuid.UUID, text string, replyToMessageID *uuid.UUID) (*model.Message, error)
+	ForwardMessage(ctx context.Context, requesterID, targetChatID, sourceMessageID uuid.UUID) (*model.Message, error)
 	UpdateMessage(ctx context.Context, msgID uuid.UUID, text string, requesterID uuid.UUID) error
 	DeleteMessage(ctx context.Context, msgID uuid.UUID, requesterID uuid.UUID) error
 }
@@ -84,13 +85,33 @@ func (h *Handler) GetChatMessages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, message := range messages {
+		var replyTo *dto.ReplyToMessageResponse
+		if message.ReplyTo != nil {
+			replyTo = &dto.ReplyToMessageResponse{
+				ID:       message.ReplyTo.ID,
+				UserID:   message.ReplyTo.UserID,
+				UserName: message.ReplyTo.UserName,
+				Text:     message.ReplyTo.Text,
+			}
+		}
+
+		var forwardedFrom *dto.ForwardedFromResponse
+		if message.ForwardedFrom != nil {
+			forwardedFrom = &dto.ForwardedFromResponse{
+				UserID:   message.ForwardedFrom.UserID,
+				UserName: message.ForwardedFrom.UserName,
+			}
+		}
+
 		resp.Messages = append(resp.Messages, dto.GetMessageResponse{
-			ID:        message.ID,
-			UserID:    message.UserID,
-			UserName:  message.UserName,
-			ChatID:    message.ChatID,
-			Text:      message.Text,
-			CreatedAt: message.CreatedAt,
+			ID:            message.ID,
+			UserID:        message.UserID,
+			UserName:      message.UserName,
+			ChatID:        message.ChatID,
+			Text:          message.Text,
+			CreatedAt:     message.CreatedAt,
+			ReplyTo:       replyTo,
+			ForwardedFrom: forwardedFrom,
 		})
 	}
 
@@ -113,7 +134,35 @@ func (h *Handler) CreateMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := h.messageService.CreateMessage(ctx, requesterID, chatID, req.Text); err != nil {
+	if _, err := h.messageService.CreateMessage(ctx, requesterID, chatID, req.Text, req.ReplyToMessageID); err != nil {
+		handler.WriteError(ctx, w, err)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) ForwardMessage(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	requesterID := auth.GetUserID(ctx)
+
+	chatID, err := uuid.Parse(r.PathValue("chatId"))
+	if err != nil {
+		handler.WriteError(ctx, w, fmt.Errorf("%w: chat ID format", errs.ErrInvalidRequest))
+		return
+	}
+
+	var req dto.ForwardMessageRequest
+	if err := handler.BindJSON(r, &req, h.validate); err != nil {
+		handler.WriteError(ctx, w, handler.HandleValidationErr(err))
+		return
+	}
+	if req.MessageID == nil {
+		handler.WriteError(ctx, w, fmt.Errorf("%w: message ID is required", errs.ErrInvalidRequest))
+		return
+	}
+
+	if _, err := h.messageService.ForwardMessage(ctx, requesterID, chatID, *req.MessageID); err != nil {
 		handler.WriteError(ctx, w, err)
 		return
 	}

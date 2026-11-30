@@ -54,7 +54,11 @@ func (routerMessageService) GetChatMessages(context.Context, uuid.UUID, uuid.UUI
 	return []model.Message{}, nil
 }
 
-func (routerMessageService) CreateMessage(context.Context, uuid.UUID, uuid.UUID, string) (*model.Message, error) {
+func (routerMessageService) CreateMessage(context.Context, uuid.UUID, uuid.UUID, string, *uuid.UUID) (*model.Message, error) {
+	return &model.Message{ID: testutil.MessageID}, nil
+}
+
+func (routerMessageService) ForwardMessage(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (*model.Message, error) {
 	return &model.Message{ID: testutil.MessageID}, nil
 }
 
@@ -193,6 +197,10 @@ func TestRouter_Routes(t *testing.T) {
 		{
 			name: "create message", method: http.MethodPost, target: "/chats/" + testutil.ChatID.String() + "/messages",
 			body: `{"text":"hello"}`, want: http.StatusNoContent,
+		},
+		{
+			name: "forward message", method: http.MethodPost, target: "/chats/" + testutil.ChatID.String() + "/messages/forward",
+			body: `{"messageId":"` + testutil.MessageID.String() + `"}`, want: http.StatusNoContent,
 		},
 		{
 			name: "update message", method: http.MethodPut, target: "/messages/" + testutil.MessageID.String(),

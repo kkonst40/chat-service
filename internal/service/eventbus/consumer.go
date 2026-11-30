@@ -35,6 +35,7 @@ func NewConsumer(cfg *config.Config, userLoginCache UserLoginCache) *Consumer {
 			Topic:          topicUserEvents,
 			CommitInterval: 0,
 			StartOffset:    kafka.FirstOffset,
+			MaxWait:        time.Second,
 		}),
 		loginCache: userLoginCache,
 	}

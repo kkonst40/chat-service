@@ -39,6 +39,7 @@ func NewRouter(
 
 	router.HandleFunc("GET /chats/{chatId}/messages", messageHandler.GetChatMessages)
 	router.HandleFunc("POST /chats/{chatId}/messages", messageHandler.CreateMessage)
+	router.HandleFunc("POST /chats/{chatId}/messages/forward", messageHandler.ForwardMessage)
 	router.HandleFunc("PUT /messages/{msgId}", messageHandler.UpdateMessage)
 	router.HandleFunc("DELETE /messages/{msgId}", messageHandler.DeleteMessage)
 

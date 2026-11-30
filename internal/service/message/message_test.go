@@ -353,6 +353,75 @@ func TestGetChatMessagesAccess(t *testing.T) {
 	})
 }
 
+func TestGetChatMessagesFillsReplyAuthorName(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000330")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000331")
+	authorID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000332")
+	replyAuthorID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000333")
+	replyMsgID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000334")
+
+	repo := newFakeMessageRepository()
+	repo.page = []model.Message{
+		{
+			ID:      uuid.New(),
+			UserID:  authorID,
+			ChatID:  chatID,
+			Text:    "reply",
+			ReplyTo: &model.MessagePreview{ID: replyMsgID, UserID: replyAuthorID, Text: "original"},
+		},
+	}
+	userService := newFakeUserService()
+	userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Common})
+	userService.logins[authorID] = "author"
+	userService.logins[replyAuthorID] = "reply-author"
+	service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+
+	messages, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil, 20, requesterID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(messages) != 1 || messages[0].ReplyTo == nil {
+		t.Fatalf("messages = %+v", messages)
+	}
+	if messages[0].ReplyTo.UserName != "reply-author" {
+		t.Fatalf("reply user name = %q, want %q", messages[0].ReplyTo.UserName, "reply-author")
+	}
+}
+
+func TestGetChatMessagesFillsForwardedFromName(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000335")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000336")
+	authorID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000337")
+	originalAuthorID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000338")
+
+	repo := newFakeMessageRepository()
+	repo.page = []model.Message{
+		{
+			ID:            uuid.New(),
+			UserID:        authorID,
+			ChatID:        chatID,
+			Text:          "forwarded",
+			ForwardedFrom: &model.ForwardedFrom{UserID: originalAuthorID},
+		},
+	}
+	userService := newFakeUserService()
+	userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Common})
+	userService.logins[authorID] = "author"
+	userService.logins[originalAuthorID] = "original-author"
+	service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+
+	messages, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil, 20, requesterID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(messages) != 1 || messages[0].ForwardedFrom == nil {
+		t.Fatalf("messages = %+v", messages)
+	}
+	if messages[0].ForwardedFrom.UserName != "original-author" {
+		t.Fatalf("forwarded user name = %q, want %q", messages[0].ForwardedFrom.UserName, "original-author")
+	}
+}
+
 func TestCreateMessageAccess(t *testing.T) {
 	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000310")
 	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000311")
@@ -361,7 +430,7 @@ func TestCreateMessageAccess(t *testing.T) {
 		repo := newFakeMessageRepository()
 		service := New(repo, &fakeChatService{exists: false}, newFakeUserService(), &fakeDispatcher{}, 4096)
 
-		_, err := service.CreateMessage(context.Background(), requesterID, chatID, "hello")
+		_, err := service.CreateMessage(context.Background(), requesterID, chatID, "hello", nil)
 		if !errors.Is(err, errs.ErrChatNotFound) {
 			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
 		}
@@ -374,7 +443,7 @@ func TestCreateMessageAccess(t *testing.T) {
 		repo := newFakeMessageRepository()
 		service := New(repo, &fakeChatService{exists: true}, newFakeUserService(), &fakeDispatcher{}, 4096)
 
-		_, err := service.CreateMessage(context.Background(), requesterID, chatID, "hello")
+		_, err := service.CreateMessage(context.Background(), requesterID, chatID, "hello", nil)
 		if !errors.Is(err, errs.ErrChatNotFound) {
 			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
 		}
@@ -391,7 +460,7 @@ func TestCreateMessageAccess(t *testing.T) {
 		dispatcher := &fakeDispatcher{}
 		service := New(repo, &fakeChatService{exists: true}, userService, dispatcher, 4096)
 
-		message, err := service.CreateMessage(context.Background(), requesterID, chatID, "hello")
+		message, err := service.CreateMessage(context.Background(), requesterID, chatID, "hello", nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -415,6 +484,256 @@ func TestCreateMessageAccess(t *testing.T) {
 			t.Fatalf("event message ID = %v, want %v", payload.MsgID, message.ID)
 		}
 	})
+}
+
+func TestCreateMessageWithReply(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000340")
+	otherChatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000341")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000342")
+	targetID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000343")
+	targetAuthorID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000344")
+
+	t.Run("same chat", func(t *testing.T) {
+		repo := newFakeMessageRepository(model.Message{
+			ID:     targetID,
+			UserID: targetAuthorID,
+			ChatID: chatID,
+			Text:   "original",
+		})
+		userService := newFakeUserService()
+		userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Common})
+		userService.logins[requesterID] = "requester"
+		userService.logins[targetAuthorID] = "author"
+		dispatcher := &fakeDispatcher{}
+		service := New(repo, &fakeChatService{exists: true}, userService, dispatcher, 4096)
+
+		message, err := service.CreateMessage(context.Background(), requesterID, chatID, "reply", &targetID)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if message.ReplyToMessageID == nil || *message.ReplyToMessageID != targetID {
+			t.Fatalf("reply_to_message_id = %v, want %v", message.ReplyToMessageID, targetID)
+		}
+		if message.ReplyTo == nil {
+			t.Fatal("reply preview is nil")
+		}
+		if message.ReplyTo.ID != targetID || message.ReplyTo.UserID != targetAuthorID ||
+			message.ReplyTo.UserName != "author" || message.ReplyTo.Text != "original" {
+			t.Fatalf("reply preview = %+v", message.ReplyTo)
+		}
+		if len(dispatcher.events) != 1 {
+			t.Fatalf("published %d events, want 1", len(dispatcher.events))
+		}
+		payload, ok := dispatcher.events[0].event.Payload.(event.CreateMsgEvent)
+		if !ok {
+			t.Fatalf("payload type = %T, want event.CreateMsgEvent", dispatcher.events[0].event.Payload)
+		}
+		if payload.ReplyTo == nil || payload.ReplyTo.MsgID != targetID ||
+			payload.ReplyTo.UserName != "author" || payload.ReplyTo.Text != "original" {
+			t.Fatalf("event reply = %+v", payload.ReplyTo)
+		}
+	})
+
+	t.Run("other chat", func(t *testing.T) {
+		repo := newFakeMessageRepository(model.Message{
+			ID:     targetID,
+			UserID: targetAuthorID,
+			ChatID: otherChatID,
+			Text:   "original",
+		})
+		userService := newFakeUserService()
+		userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Common})
+		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+
+		_, err := service.CreateMessage(context.Background(), requesterID, chatID, "reply", &targetID)
+		if !errors.Is(err, errs.ErrMsgNotFound) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrMsgNotFound)
+		}
+		if repo.createCalls != 0 {
+			t.Fatalf("CreateMessage was called %d times, want 0", repo.createCalls)
+		}
+	})
+
+	t.Run("missing target", func(t *testing.T) {
+		repo := newFakeMessageRepository()
+		userService := newFakeUserService()
+		userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Common})
+		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+
+		_, err := service.CreateMessage(context.Background(), requesterID, chatID, "reply", &targetID)
+		if !errors.Is(err, errs.ErrMsgNotFound) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrMsgNotFound)
+		}
+		if repo.createCalls != 0 {
+			t.Fatalf("CreateMessage was called %d times, want 0", repo.createCalls)
+		}
+	})
+}
+
+func TestForwardMessage(t *testing.T) {
+	sourceChatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000350")
+	targetChatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000351")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000352")
+	sourceAuthorID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000353")
+	sourceMessageID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000354")
+
+	repo := newFakeMessageRepository(model.Message{
+		ID:     sourceMessageID,
+		UserID: sourceAuthorID,
+		ChatID: sourceChatID,
+		Text:   "original",
+	})
+	userService := newFakeUserService()
+	userService.addUser(model.User{ID: requesterID, ChatID: sourceChatID, Role: model.Common})
+	userService.addUser(model.User{ID: requesterID, ChatID: targetChatID, Role: model.Common})
+	userService.logins[requesterID] = "requester"
+	userService.logins[sourceAuthorID] = "author"
+	dispatcher := &fakeDispatcher{}
+	service := New(repo, &fakeChatService{exists: true}, userService, dispatcher, 4096)
+
+	message, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if message.UserID != requesterID || message.ChatID != targetChatID || message.Text != "original" {
+		t.Fatalf("forwarded message = %+v", message)
+	}
+	if message.ForwardedFrom == nil ||
+		message.ForwardedFrom.UserID != sourceAuthorID ||
+		message.ForwardedFrom.UserName != "author" {
+		t.Fatalf("forwarded from = %+v", message.ForwardedFrom)
+	}
+	if message.ReplyTo != nil {
+		t.Fatalf("forwarded message unexpectedly has reply: %+v", message.ReplyTo)
+	}
+	if repo.createCalls != 1 {
+		t.Fatalf("CreateMessage was called %d times, want 1", repo.createCalls)
+	}
+	if len(dispatcher.events) != 1 {
+		t.Fatalf("published %d events, want 1", len(dispatcher.events))
+	}
+	payload, ok := dispatcher.events[0].event.Payload.(event.CreateMsgEvent)
+	if !ok {
+		t.Fatalf("payload type = %T, want event.CreateMsgEvent", dispatcher.events[0].event.Payload)
+	}
+	if payload.ForwardedFrom == nil ||
+		payload.ForwardedFrom.UserID != sourceAuthorID ||
+		payload.ForwardedFrom.UserName != "author" {
+		t.Fatalf("event forwarded from = %+v", payload.ForwardedFrom)
+	}
+}
+
+func TestForwardMessagePreservesOriginalSender(t *testing.T) {
+	sourceChatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000360")
+	targetChatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000361")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000362")
+	forwarderID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000363")
+	originalAuthorID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000364")
+	sourceMessageID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000365")
+
+	repo := newFakeMessageRepository(model.Message{
+		ID:            sourceMessageID,
+		UserID:        forwarderID,
+		ChatID:        sourceChatID,
+		Text:          "already forwarded",
+		ForwardedFrom: &model.ForwardedFrom{UserID: originalAuthorID, UserName: "original"},
+	})
+	userService := newFakeUserService()
+	userService.addUser(model.User{ID: requesterID, ChatID: sourceChatID, Role: model.Common})
+	userService.addUser(model.User{ID: requesterID, ChatID: targetChatID, Role: model.Common})
+	userService.logins[requesterID] = "requester"
+	userService.logins[originalAuthorID] = "original"
+	service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+
+	message, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if message.ForwardedFrom == nil ||
+		message.ForwardedFrom.UserID != originalAuthorID ||
+		message.ForwardedFrom.UserName != "original" {
+		t.Fatalf("forwarded from = %+v", message.ForwardedFrom)
+	}
+}
+
+func TestForwardMessageAccess(t *testing.T) {
+	sourceChatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000370")
+	targetChatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000371")
+	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000372")
+	sourceAuthorID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000373")
+	sourceMessageID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000374")
+
+	t.Run("not a target chat member", func(t *testing.T) {
+		repo := newFakeMessageRepository(model.Message{
+			ID: sourceMessageID, UserID: sourceAuthorID, ChatID: sourceChatID, Text: "original",
+		})
+		userService := newFakeUserService()
+		userService.addUser(model.User{ID: requesterID, ChatID: sourceChatID, Role: model.Common})
+		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+
+		_, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
+		if !errors.Is(err, errs.ErrChatNotFound) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrChatNotFound)
+		}
+		if repo.createCalls != 0 {
+			t.Fatalf("CreateMessage was called %d times, want 0", repo.createCalls)
+		}
+	})
+
+	t.Run("not a source chat member", func(t *testing.T) {
+		repo := newFakeMessageRepository(model.Message{
+			ID: sourceMessageID, UserID: sourceAuthorID, ChatID: sourceChatID, Text: "original",
+		})
+		userService := newFakeUserService()
+		userService.addUser(model.User{ID: requesterID, ChatID: targetChatID, Role: model.Common})
+		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+
+		_, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
+		if !errors.Is(err, errs.ErrMsgNotFound) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrMsgNotFound)
+		}
+		if repo.createCalls != 0 {
+			t.Fatalf("CreateMessage was called %d times, want 0", repo.createCalls)
+		}
+	})
+
+	t.Run("missing source message", func(t *testing.T) {
+		repo := newFakeMessageRepository()
+		userService := newFakeUserService()
+		userService.addUser(model.User{ID: requesterID, ChatID: targetChatID, Role: model.Common})
+		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+
+		_, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
+		if !errors.Is(err, errs.ErrMsgNotFound) {
+			t.Fatalf("error = %v, want %v", err, errs.ErrMsgNotFound)
+		}
+		if repo.createCalls != 0 {
+			t.Fatalf("CreateMessage was called %d times, want 0", repo.createCalls)
+		}
+	})
+}
+
+func TestUpdateForwardedMessageForbidden(t *testing.T) {
+	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000380")
+	msgID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000381")
+	authorID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000382")
+
+	repo := newFakeMessageRepository(model.Message{
+		ID:            msgID,
+		UserID:        authorID,
+		ChatID:        chatID,
+		Text:          "forwarded",
+		ForwardedFrom: &model.ForwardedFrom{UserID: uuid.New(), UserName: "original"},
+	})
+	service := New(repo, &fakeChatService{exists: true}, newFakeUserService(), &fakeDispatcher{}, 4096)
+
+	err := service.UpdateMessage(context.Background(), msgID, "edited", authorID)
+	if !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("error = %v, want %v", err, errs.ErrForbidden)
+	}
+	if repo.updateCalls != 0 {
+		t.Fatalf("UpdateMessage was called %d times, want 0", repo.updateCalls)
+	}
 }
 
 func TestDeleteMessageAccess(t *testing.T) {

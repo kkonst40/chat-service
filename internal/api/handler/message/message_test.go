@@ -23,10 +23,14 @@ type fakeMessageService struct {
 	lastCount   int64
 	lastUserID  uuid.UUID
 
-	createErr error
-	updateErr error
-	deleteErr error
-	lastText  string
+	createErr  error
+	updateErr  error
+	deleteErr  error
+	forwardErr error
+	lastText   string
+
+	lastReplyToMessageID *uuid.UUID
+	lastSourceMessageID  uuid.UUID
 }
 
 func (s *fakeMessageService) GetChatMessages(
@@ -43,10 +47,18 @@ func (s *fakeMessageService) GetChatMessages(
 	return s.messages, s.messagesErr
 }
 
-func (s *fakeMessageService) CreateMessage(_ context.Context, userID, _ uuid.UUID, text string) (*model.Message, error) {
+func (s *fakeMessageService) CreateMessage(_ context.Context, userID, _ uuid.UUID, text string, replyToMessageID *uuid.UUID) (*model.Message, error) {
 	s.lastUserID = userID
 	s.lastText = text
+	s.lastReplyToMessageID = replyToMessageID
 	return &model.Message{}, s.createErr
+}
+
+func (s *fakeMessageService) ForwardMessage(_ context.Context, requesterID, targetChatID, sourceMessageID uuid.UUID) (*model.Message, error) {
+	s.lastUserID = requesterID
+	s.lastChatID = targetChatID
+	s.lastSourceMessageID = sourceMessageID
+	return &model.Message{}, s.forwardErr
 }
 
 func (s *fakeMessageService) UpdateMessage(_ context.Context, _ uuid.UUID, text string, _ uuid.UUID) error {
@@ -166,6 +178,67 @@ func TestCreateMessage(t *testing.T) {
 	}
 }
 
+func TestGetChatMessages_ReplyTo(t *testing.T) {
+	message := testutil.NewMessage(testutil.MessageID, testutil.UserID, testutil.ChatID, "reply")
+	message.ReplyTo = &model.MessagePreview{
+		ID:       testutil.MessageID,
+		UserID:   testutil.OtherUserID,
+		UserName: "bob",
+		Text:     "original",
+	}
+	service := &fakeMessageService{messages: []model.Message{message}}
+	handler := New(service, apihandler.NewValidator())
+	request := newMessageRequest(http.MethodGet, "/chats/"+testutil.ChatID.String()+"/messages", "")
+	request.SetPathValue("chatId", testutil.ChatID.String())
+	recorder := httptest.NewRecorder()
+
+	handler.GetChatMessages(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", recorder.Code)
+	}
+
+	var response struct {
+		Messages []struct {
+			ReplyTo *struct {
+				ID       uuid.UUID `json:"id"`
+				UserID   uuid.UUID `json:"userId"`
+				UserName string    `json:"userName"`
+				Text     string    `json:"text"`
+			} `json:"replyTo"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(response.Messages) != 1 || response.Messages[0].ReplyTo == nil {
+		t.Fatalf("response = %#v", response)
+	}
+	if response.Messages[0].ReplyTo.UserID != testutil.OtherUserID ||
+		response.Messages[0].ReplyTo.UserName != "bob" ||
+		response.Messages[0].ReplyTo.Text != "original" {
+		t.Fatalf("replyTo = %+v", response.Messages[0].ReplyTo)
+	}
+}
+
+func TestCreateMessageWithReply(t *testing.T) {
+	service := &fakeMessageService{}
+	handler := New(service, apihandler.NewValidator())
+	body := `{"text":"hello","replyToMessageId":"` + testutil.MessageID.String() + `"}`
+	request := newMessageRequest(http.MethodPost, "/chats/"+testutil.ChatID.String()+"/messages", body)
+	request.SetPathValue("chatId", testutil.ChatID.String())
+	recorder := httptest.NewRecorder()
+
+	handler.CreateMessage(recorder, request)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", recorder.Code)
+	}
+	if service.lastReplyToMessageID == nil || *service.lastReplyToMessageID != testutil.MessageID {
+		t.Fatalf("replyToMessageId = %v, want %v", service.lastReplyToMessageID, testutil.MessageID)
+	}
+}
+
 func TestCreateMessage_Validation(t *testing.T) {
 	tests := []struct {
 		name string
@@ -215,6 +288,106 @@ func TestCreateMessage_ServiceError(t *testing.T) {
 
 	if recorder.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403", recorder.Code)
+	}
+}
+
+func TestGetChatMessages_ForwardedFrom(t *testing.T) {
+	message := testutil.NewMessage(testutil.MessageID, testutil.UserID, testutil.ChatID, "forwarded")
+	message.ForwardedFrom = &model.ForwardedFrom{UserID: testutil.OtherUserID, UserName: "bob"}
+	service := &fakeMessageService{messages: []model.Message{message}}
+	handler := New(service, apihandler.NewValidator())
+	request := newMessageRequest(http.MethodGet, "/chats/"+testutil.ChatID.String()+"/messages", "")
+	request.SetPathValue("chatId", testutil.ChatID.String())
+	recorder := httptest.NewRecorder()
+
+	handler.GetChatMessages(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", recorder.Code)
+	}
+
+	var response struct {
+		Messages []struct {
+			ForwardedFrom *struct {
+				UserID   uuid.UUID `json:"userId"`
+				UserName string    `json:"userName"`
+			} `json:"forwardedFrom"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(response.Messages) != 1 || response.Messages[0].ForwardedFrom == nil {
+		t.Fatalf("response = %#v", response)
+	}
+	if response.Messages[0].ForwardedFrom.UserID != testutil.OtherUserID ||
+		response.Messages[0].ForwardedFrom.UserName != "bob" {
+		t.Fatalf("forwardedFrom = %+v", response.Messages[0].ForwardedFrom)
+	}
+}
+
+func TestForwardMessage(t *testing.T) {
+	service := &fakeMessageService{}
+	handler := New(service, apihandler.NewValidator())
+	body := `{"messageId":"` + testutil.MessageID.String() + `"}`
+	request := newMessageRequest(http.MethodPost, "/chats/"+testutil.ChatID.String()+"/messages/forward", body)
+	request.SetPathValue("chatId", testutil.ChatID.String())
+	recorder := httptest.NewRecorder()
+
+	handler.ForwardMessage(recorder, request)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", recorder.Code)
+	}
+	if service.lastUserID != testutil.UserID ||
+		service.lastChatID != testutil.ChatID ||
+		service.lastSourceMessageID != testutil.MessageID {
+		t.Fatalf(
+			"service args = user=%s chat=%s source=%s",
+			service.lastUserID,
+			service.lastChatID,
+			service.lastSourceMessageID,
+		)
+	}
+}
+
+func TestForwardMessage_Validation(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "malformed JSON", body: `{`},
+		{name: "missing message ID", body: `{}`},
+		{name: "unknown field", body: `{"messageId":"` + testutil.MessageID.String() + `","extra":1}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := New(&fakeMessageService{}, apihandler.NewValidator())
+			request := newMessageRequest(http.MethodPost, "/chats/"+testutil.ChatID.String()+"/messages/forward", tt.body)
+			request.SetPathValue("chatId", testutil.ChatID.String())
+			recorder := httptest.NewRecorder()
+
+			handler.ForwardMessage(recorder, request)
+
+			if recorder.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400", recorder.Code)
+			}
+		})
+	}
+}
+
+func TestForwardMessage_ServiceError(t *testing.T) {
+	handler := New(&fakeMessageService{forwardErr: errs.ErrMsgNotFound}, apihandler.NewValidator())
+	body := `{"messageId":"` + testutil.MessageID.String() + `"}`
+	request := newMessageRequest(http.MethodPost, "/chats/"+testutil.ChatID.String()+"/messages/forward", body)
+	request.SetPathValue("chatId", testutil.ChatID.String())
+	recorder := httptest.NewRecorder()
+
+	handler.ForwardMessage(recorder, request)
+
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", recorder.Code)
 	}
 }
 

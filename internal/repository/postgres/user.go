@@ -26,9 +26,9 @@ func NewUserRepository(db *pgxpool.Pool) *UserRepository {
 
 func (r *UserRepository) GetChatUser(ctx context.Context, chatID, userID uuid.UUID) (model.User, error) {
 	const query = `
-		SELECT id, chat_id, role
-		FROM users
-		WHERE id = $1 AND chat_id = $2
+		SELECT user_id, chat_id, role
+		FROM chatusers
+		WHERE user_id = $1 AND chat_id = $2
 	`
 
 	slog.DebugContext(ctx, "getting chat user from DB", "chatID", chatID, "userID", userID)
@@ -52,8 +52,8 @@ func (r *UserRepository) GetChatUser(ctx context.Context, chatID, userID uuid.UU
 
 func (r *UserRepository) GetChatUserIDs(ctx context.Context, chatID uuid.UUID) ([]uuid.UUID, error) {
 	const query = `
-		SELECT id
-		FROM users
+		SELECT user_id
+		FROM chatusers
 		WHERE chat_id = $1
 	`
 
@@ -84,8 +84,8 @@ func (r *UserRepository) GetChatUserIDs(ctx context.Context, chatID uuid.UUID) (
 
 func (r *UserRepository) GetChatUsers(ctx context.Context, chatID uuid.UUID) ([]model.User, error) {
 	const query = `
-		SELECT id, chat_id, role
-		FROM users
+		SELECT user_id, chat_id, role
+		FROM chatusers
 		WHERE chat_id = $1
 	`
 
@@ -120,13 +120,13 @@ func (r *UserRepository) GetChatUsers(ctx context.Context, chatID uuid.UUID) ([]
 
 func (r *UserRepository) GetPersonalChatsInterlocutors(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
 	const query = `
-		SELECT c.id, u2.id
-		FROM users u1
+		SELECT c.id, u2.user_id
+		FROM chatusers u1
 		JOIN chats c ON u1.chat_id = c.id
-		JOIN users u2 ON u1.chat_id = u2.chat_id
-		WHERE u1.id = $1
+		JOIN chatusers u2 ON u1.chat_id = u2.chat_id
+		WHERE u1.user_id = $1
 			AND c.is_group = FALSE
-			AND u2.id != $1;
+			AND u2.user_id != $1;
 	`
 
 	rows, err := r.db.Query(ctx, query, userID)
@@ -162,18 +162,18 @@ func (r *UserRepository) AddChatUsers(ctx context.Context, chatID uuid.UUID, use
 	slog.DebugContext(ctx, "adding chat users in DB", "chatID", chatID, "userIDs", userIDs)
 
 	const query = `
-		INSERT INTO users (id, chat_id, role)
+		INSERT INTO chatusers (user_id, chat_id, role)
 		SELECT u_id, $1, $2
 		FROM UNNEST($3::uuid[]) AS u_id
-		ON CONFLICT (id, chat_id) DO NOTHING
-		RETURNING id
+		ON CONFLICT (user_id, chat_id) DO NOTHING
+		RETURNING user_id
 	`
 
 	rows, err := r.db.Query(ctx, query, chatID, model.Common, userIDs)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) {
-			if pgErr.Code == "23503" && pgErr.ConstraintName == "fk_users_chat" {
+			if pgErr.Code == "23503" && pgErr.ConstraintName == "fk_chatusers_chat" {
 				return nil, repository.ErrNotFound
 			}
 		}
@@ -203,17 +203,17 @@ func (r *UserRepository) DeleteChatUser(ctx context.Context, chatID uuid.UUID, u
 		`
 		userQuery = `
 			SELECT role
-			FROM users
-			WHERE id = $1 AND chat_id = $2
+			FROM chatusers
+			WHERE user_id = $1 AND chat_id = $2
 		`
 		ownersQuery = `
 			SELECT COUNT(*)
-			FROM users
+			FROM chatusers
 			WHERE chat_id = $1 AND role = $2
 		`
 		deleteQuery = `
-			DELETE FROM users
-			WHERE id = $1 AND chat_id = $2
+			DELETE FROM chatusers
+			WHERE user_id = $1 AND chat_id = $2
 		`
 	)
 
@@ -275,9 +275,9 @@ func (r *UserRepository) DeleteChatUser(ctx context.Context, chatID uuid.UUID, u
 
 func (r *UserRepository) UpdateUserRole(ctx context.Context, chatID, userID uuid.UUID, newRole model.Role) error {
 	const query = `
-		UPDATE users
+		UPDATE chatusers
 		SET role = $1
-		WHERE id = $2 AND chat_id = $3
+		WHERE user_id = $2 AND chat_id = $3
 	`
 
 	slog.DebugContext(ctx, "updating chat user role in DB", "chatID", chatID, "userID", userID, "role", newRole)
@@ -298,8 +298,8 @@ func (r *UserRepository) UserInChat(ctx context.Context, chatID, userID uuid.UUI
 	const query = `
 		SELECT EXISTS(
 			SELECT 1
-			FROM users
-			WHERE id = $1 AND chat_id = $2
+			FROM chatusers
+			WHERE user_id = $1 AND chat_id = $2
 		)
 	`
 

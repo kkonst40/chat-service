@@ -52,6 +52,16 @@ func TestMessageResponseJSONTags(t *testing.T) {
 		ChatID:    testutil.ChatID,
 		Text:      "hello",
 		CreatedAt: testutil.FixtureTime,
+		ReplyTo: &dto.ReplyToMessageResponse{
+			ID:       testutil.MessageID,
+			UserID:   testutil.OtherUserID,
+			UserName: "bob",
+			Text:     "original",
+		},
+		ForwardedFrom: &dto.ForwardedFromResponse{
+			UserID:   testutil.OtherUserID,
+			UserName: "bob",
+		},
 	})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -61,10 +71,34 @@ func TestMessageResponseJSONTags(t *testing.T) {
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	for _, key := range []string{"id", "userId", "userName", "chatId", "text", "createdAt"} {
+	for _, key := range []string{"id", "userId", "userName", "chatId", "text", "createdAt", "replyTo", "forwardedFrom"} {
 		if _, ok := got[key]; !ok {
 			t.Fatalf("missing JSON field %q: %s", key, data)
 		}
+	}
+}
+
+func TestCreateMessageRequestReplyTo(t *testing.T) {
+	raw := `{"text":"hello","replyToMessageId":"` + testutil.MessageID.String() + `"}`
+
+	var req dto.CreateMessageRequest
+	if err := json.Unmarshal([]byte(raw), &req); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if req.ReplyToMessageID == nil || *req.ReplyToMessageID != testutil.MessageID {
+		t.Fatalf("replyToMessageId = %v, want %v", req.ReplyToMessageID, testutil.MessageID)
+	}
+}
+
+func TestForwardMessageRequest(t *testing.T) {
+	raw := `{"messageId":"` + testutil.MessageID.String() + `"}`
+
+	var req dto.ForwardMessageRequest
+	if err := json.Unmarshal([]byte(raw), &req); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if req.MessageID == nil || *req.MessageID != testutil.MessageID {
+		t.Fatalf("messageId = %v, want %v", req.MessageID, testutil.MessageID)
 	}
 }
 

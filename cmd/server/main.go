@@ -36,24 +36,53 @@ func main() {
 		os.Exit(1)
 	}
 
-	appCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGINT)
-	defer cancel()
+	appCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
+	runErrCh := make(chan error, 1)
 	go func() {
-		if err := application.Run(appCtx); err != nil {
-			slog.Error("application_run_failed", "error", err)
-			os.Exit(1)
-		}
+		runErrCh <- application.Run(appCtx)
 	}()
 
-	<-appCtx.Done()
+	exitCode := 0
+	runFinished := false
 
-	slog.Info("application_shutdown_started")
+	select {
+	case <-appCtx.Done():
+		slog.Info("application_shutdown_started")
+	case err := <-runErrCh:
+		runFinished = true
+		if err != nil {
+			slog.Error("application_run_failed", "error", err)
+			exitCode = 1
+		}
+	}
+
+	// Restore default signal handling so a second signal can force exit
+	// if the graceful shutdown hangs.
+	stop()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	application.Shutdown(shutdownCtx)
 
+	if !runFinished {
+		select {
+		case err := <-runErrCh:
+			if err != nil {
+				slog.Error("application_run_failed", "error", err)
+				exitCode = 1
+			}
+		case <-shutdownCtx.Done():
+			slog.Error("application_shutdown_timeout", "error", shutdownCtx.Err())
+			exitCode = 1
+		}
+	}
+
 	slog.Info("application_shutdown_finished")
+
+	if exitCode != 0 {
+		os.Exit(exitCode)
+	}
 }

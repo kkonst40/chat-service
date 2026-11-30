@@ -48,6 +48,35 @@ func TestEventPayloadJSONContract(t *testing.T) {
 			},
 		},
 		{
+			name: "create message with reply",
+			payload: event.CreateMsgEvent{
+				MsgID: testutil.MessageID, UserID: userID, UserName: "alice", Text: "hello",
+				ReplyTo: &event.ReplyToMsgEvent{
+					MsgID: testutil.MessageID, UserID: otherID, UserName: "bob", Text: "original",
+				},
+			},
+			want: map[string]any{
+				"msgId": testutil.MessageID.String(), "userId": userID.String(), "userName": "alice", "text": "hello",
+				"replyTo": map[string]any{
+					"msgId": testutil.MessageID.String(), "userId": otherID.String(),
+					"userName": "bob", "text": "original",
+				},
+			},
+		},
+		{
+			name: "create forwarded message",
+			payload: event.CreateMsgEvent{
+				MsgID: testutil.MessageID, UserID: userID, UserName: "alice", Text: "hello",
+				ForwardedFrom: &event.ForwardedFromMsgEvent{UserID: otherID, UserName: "bob"},
+			},
+			want: map[string]any{
+				"msgId": testutil.MessageID.String(), "userId": userID.String(), "userName": "alice", "text": "hello",
+				"forwardedFrom": map[string]any{
+					"userId": otherID.String(), "userName": "bob",
+				},
+			},
+		},
+		{
 			name:    "update message",
 			payload: event.UpdateMsgEvent{MsgID: testutil.MessageID, Text: "edited"},
 			want:    map[string]any{"msgId": testutil.MessageID.String(), "text": "edited"},

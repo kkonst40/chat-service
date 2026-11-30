@@ -27,10 +27,24 @@ type Event struct {
 }
 
 type CreateMsgEvent struct {
+	MsgID         uuid.UUID              `json:"msgId"`
+	UserID        uuid.UUID              `json:"userId"`
+	UserName      string                 `json:"userName"`
+	Text          string                 `json:"text"`
+	ReplyTo       *ReplyToMsgEvent       `json:"replyTo,omitempty"`
+	ForwardedFrom *ForwardedFromMsgEvent `json:"forwardedFrom,omitempty"`
+}
+
+type ReplyToMsgEvent struct {
 	MsgID    uuid.UUID `json:"msgId"`
 	UserID   uuid.UUID `json:"userId"`
 	UserName string    `json:"userName"`
 	Text     string    `json:"text"`
+}
+
+type ForwardedFromMsgEvent struct {
+	UserID   uuid.UUID `json:"userId"`
+	UserName string    `json:"userName"`
 }
 
 type UpdateMsgEvent struct {

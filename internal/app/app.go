@@ -39,6 +39,11 @@ import (
 type App struct {
 	server        *http.Server
 	eventConsumer *eventbus.Consumer
+	consumerDone  chan struct{}
+	wsHub         *hub.Hub
+	rateLimiter   *ratelimiter.IPRateLimiter
+	redisClient   *redis.Client
+	grpcConn      *grpc.ClientConn
 	db            *pgxpool.Pool
 }
 
@@ -119,12 +124,20 @@ func New(cfg *config.Config) (*App, error) {
 	return &App{
 		server:        server,
 		eventConsumer: eventConsumer,
+		consumerDone:  make(chan struct{}),
+		wsHub:         wsHub,
+		rateLimiter:   rateLimiter,
+		redisClient:   redisClient,
+		grpcConn:      conn,
 		db:            db,
 	}, nil
 }
 
 func (a *App) Run(ctx context.Context) error {
-	go a.eventConsumer.Run(ctx)
+	go func() {
+		defer close(a.consumerDone)
+		a.eventConsumer.Run(ctx)
+	}()
 
 	if err := a.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		return fmt.Errorf("HTTP serve error: %w", err)
@@ -136,6 +149,26 @@ func (a *App) Run(ctx context.Context) error {
 func (a *App) Shutdown(ctx context.Context) {
 	if err := a.server.Shutdown(ctx); err != nil {
 		slog.Error("server_shutdown_failed", "error", err)
+	}
+
+	if err := a.wsHub.Shutdown(ctx); err != nil {
+		slog.Error("websocket_shutdown_failed", "error", err)
+	}
+
+	select {
+	case <-a.consumerDone:
+	case <-ctx.Done():
+		slog.Error("event_consumer_shutdown_failed", "error", ctx.Err())
+	}
+
+	a.rateLimiter.Stop()
+
+	if err := a.redisClient.Close(); err != nil {
+		slog.Error("redis_close_failed", "error", err)
+	}
+
+	if err := a.grpcConn.Close(); err != nil {
+		slog.Error("grpc_connection_close_failed", "error", err)
 	}
 
 	a.db.Close()

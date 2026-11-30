@@ -52,19 +52,19 @@ func (r *ChatRepository) GetChat(ctx context.Context, chatID uuid.UUID) (model.C
 func (r *ChatRepository) GetUserChats(ctx context.Context, userID uuid.UUID, filter model.ChatFilter) ([]model.Chat, error) {
 	const queryAll = `
 		SELECT c.id, c.name, c.is_group, c.last_message_at
-		FROM users u
+		FROM chatusers u
 		LEFT JOIN chats c
 		ON u.chat_id = c.id
-		WHERE u.id = $1
+		WHERE u.user_id = $1
 		ORDER BY c.last_message_at DESC
 	`
 
 	const queryOneOf = `
 		SELECT c.id, c.name, c.is_group, c.last_message_at
-		FROM users u
+		FROM chatusers u
 		LEFT JOIN chats c
 		ON u.chat_id = c.id
-		WHERE u.id = $1 AND c.is_group = $2
+		WHERE u.user_id = $1 AND c.is_group = $2
 		ORDER BY c.last_message_at DESC
 	`
 
@@ -116,15 +116,15 @@ func (r *ChatRepository) CreateGroupChat(ctx context.Context, chat *model.Chat, 
 		VALUES ($1, $2, $3, $4)
 	`
 	const creatorQuery = `
-		INSERT INTO users (id, chat_id, role)
+		INSERT INTO chatusers (user_id, chat_id, role)
 		VALUES ($1, $2, $3)
 	`
 	const usersQuery = `
-		INSERT INTO users (id, chat_id, role)
+		INSERT INTO chatusers (user_id, chat_id, role)
 		SELECT u_id, $1, $2
 		FROM UNNEST($3::uuid[]) AS u_id
-		ON CONFLICT (id, chat_id) DO NOTHING
-		RETURNING id
+		ON CONFLICT (user_id, chat_id) DO NOTHING
+		RETURNING user_id
 	`
 
 	slog.DebugContext(ctx, "creating new chat with creator and other users in DB", "chatID", chat.ID, "userID", creatorID)
@@ -177,7 +177,7 @@ func (r *ChatRepository) CreatePersonalChat(ctx context.Context, chat *model.Cha
 		VALUES ($1, $2, $3, $4)
 	`
 	const userQuery = `
-		INSERT INTO users (id, chat_id, role)
+		INSERT INTO chatusers (user_id, chat_id, role)
 		VALUES ($1, $2, $3), ($4, $5, $6)
 	`
 
@@ -261,13 +261,13 @@ func (r *ChatRepository) DeletePersonalChat(ctx context.Context, userID1, userID
 		DELETE FROM chats
 		WHERE id = (
 		    SELECT chat_id
-		    FROM users
+		    FROM chatusers
 		    WHERE chat_id IN (
 		        SELECT id FROM chats WHERE is_group = false
 		    )
-		    AND id IN ($1, $2)
+		    AND user_id IN ($1, $2)
 		    GROUP BY chat_id
-		    HAVING COUNT(DISTINCT id) = 2
+		    HAVING COUNT(DISTINCT user_id) = 2
 		);
 	`
 

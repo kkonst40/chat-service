@@ -82,5 +82,12 @@ func (r *MessageRepository) DeleteMessage(ctx context.Context, msgID uuid.UUID) 
 
 	delete(r.db.messages, msgID)
 
+	for _, msg := range r.db.messages {
+		if msg.ReplyToMessageID != nil && *msg.ReplyToMessageID == msgID {
+			msg.ReplyToMessageID = nil
+			msg.ReplyTo = nil
+		}
+	}
+
 	return nil
 }

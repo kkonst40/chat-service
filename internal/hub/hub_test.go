@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"sync"
 	"testing"
 
@@ -116,4 +117,24 @@ func TestConcurrentRegisterUnregisterBroadcast(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestShutdownClosesRegisteredConnections(t *testing.T) {
+	h := NewHub()
+	conn := newTestUserConn(1)
+	h.Register(testutil.UserID, conn)
+
+	if err := h.Shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown error: %v", err)
+	}
+
+	select {
+	case <-conn.done:
+	default:
+		t.Fatal("connection done channel was not closed")
+	}
+
+	if err := h.Shutdown(context.Background()); err != nil {
+		t.Fatalf("repeated shutdown error: %v", err)
+	}
 }

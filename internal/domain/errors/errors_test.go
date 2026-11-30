@@ -58,7 +58,7 @@ func TestMapErrorNil(t *testing.T) {
 }
 
 func TestMapErrorHidesInternalDetails(t *testing.T) {
-	_, response := MapError(fmt.Errorf("%w: SELECT secret FROM users", ErrDatabase))
+	_, response := MapError(fmt.Errorf("%w: SELECT secret FROM chatusers", ErrDatabase))
 	if strings.Contains(response.Message, "SELECT") {
 		t.Fatalf("message leaks internal details: %q", response.Message)
 	}
