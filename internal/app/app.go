@@ -81,7 +81,7 @@ func New(cfg *config.Config) (*App, error) {
 		connTracker    = conntracker.New(cfg.WSConnsPerIP)
 	)
 
-	eventConsumer, err := eventbus.NewConsumer(cfg, userLoginCache)
+	eventConsumer := eventbus.NewConsumer(cfg, userLoginCache)
 
 	var (
 		userService    = userservice.New(userRepo, chatRepo, dispatcher, ssoClient, userLoginCache)

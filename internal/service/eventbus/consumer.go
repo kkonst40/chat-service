@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/config"
-	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/segmentio/kafka-go"
 )
 
 type UserLoginCache interface {
@@ -18,9 +18,8 @@ type UserLoginCache interface {
 }
 
 type Consumer struct {
-	client     *kgo.Client
+	reader     *kafka.Reader
 	loginCache UserLoginCache
-	ctx        context.Context
 }
 
 const (
@@ -28,67 +27,70 @@ const (
 	topicUserEvents    = "user-events"
 )
 
-func NewConsumer(cfg *config.Config, userLoginCache UserLoginCache) (*Consumer, error) {
-	cl, err := kgo.NewClient(
-		kgo.SeedBrokers(fmt.Sprintf("%s:%s", cfg.Kafka.Host, cfg.Kafka.Port)),
-		kgo.ConsumerGroup(topicConsumerGroup),
-		kgo.ConsumeTopics(topicUserEvents),
-		kgo.DisableAutoCommit(),
-	)
-	if err != nil {
-		return nil, err
-	}
-
+func NewConsumer(cfg *config.Config, userLoginCache UserLoginCache) *Consumer {
 	return &Consumer{
-		client:     cl,
+		reader: kafka.NewReader(kafka.ReaderConfig{
+			Brokers:        []string{fmt.Sprintf("%s:%s", cfg.Kafka.Host, cfg.Kafka.Port)},
+			GroupID:        topicConsumerGroup,
+			Topic:          topicUserEvents,
+			CommitInterval: 0,
+			StartOffset:    kafka.FirstOffset,
+		}),
 		loginCache: userLoginCache,
-	}, nil
+	}
 }
 
 func (c *Consumer) Run(ctx context.Context) {
-	c.ctx = ctx
-	defer c.client.Close()
+	defer func() {
+		if err := c.reader.Close(); err != nil {
+			slog.Error("kafka_reader_close_failed", "error", err)
+		}
+	}()
 
 	for {
-		fetches := c.client.PollFetches(ctx)
-		if errs := fetches.Errors(); len(errs) > 0 {
+		msg, err := c.reader.FetchMessage(ctx)
+		if err != nil {
 			if ctx.Err() != nil {
-				break
+				return
 			}
+			slog.Error("kafka_fetch_failed", "error", err)
 			continue
 		}
 
-		iter := fetches.RecordIter()
-		for !iter.Done() {
-			record := iter.Next()
-			slog.Debug(
-				"kafka_record",
-				"topic", record.Topic,
-				"partition", record.Partition,
-				"offset", record.Offset,
-				"value_bytes", len(record.Value),
+		slog.Debug(
+			"kafka_record",
+			"topic", msg.Topic,
+			"partition", msg.Partition,
+			"offset", msg.Offset,
+			"value_bytes", len(msg.Value),
+		)
+
+		if err := c.handleMessage(ctx, msg.Value); err != nil {
+			slog.Error(
+				"kafka_message_failed",
+				"topic", msg.Topic,
+				"partition", msg.Partition,
+				"offset", msg.Offset,
+				"error", err,
 			)
-
-			err := c.handleMessage(record.Value)
-			if err != nil {
-				slog.Error(
-					"kafka_message_failed",
-					"topic", record.Topic,
-					"partition", record.Partition,
-					"offset", record.Offset,
-					"error", err,
-				)
-				continue
-			}
-
-			commitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			c.client.CommitRecords(commitCtx, record)
-			cancel()
+			continue
 		}
+
+		commitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := c.reader.CommitMessages(commitCtx, msg); err != nil {
+			slog.Error(
+				"kafka_commit_failed",
+				"topic", msg.Topic,
+				"partition", msg.Partition,
+				"offset", msg.Offset,
+				"error", err,
+			)
+		}
+		cancel()
 	}
 }
 
-func (c *Consumer) handleMessage(data []byte) error {
+func (c *Consumer) handleMessage(ctx context.Context, data []byte) error {
 	var event eventMessage
 	if err := json.Unmarshal(data, &event); err != nil {
 		slog.Error("event_message_unmarshal_failed", "error", err)
@@ -100,7 +102,7 @@ func (c *Consumer) handleMessage(data []byte) error {
 		var p loginUpdatePayload
 		json.Unmarshal(event.Payload, &p)
 
-		if err := c.loginCache.SetUserLogins(c.ctx, map[uuid.UUID]string{p.UserID: p.Login}); err != nil {
+		if err := c.loginCache.SetUserLogins(ctx, map[uuid.UUID]string{p.UserID: p.Login}); err != nil {
 			slog.Error("user login cache SetUserLogins error", "error", err)
 			return err
 		}
