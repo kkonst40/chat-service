@@ -49,21 +49,6 @@ func newTestLoginUpdate(t *testing.T, userID uuid.UUID, login string) eventEnvel
 	}
 }
 
-func newTestSessionInvalidation(t *testing.T, sessionID uuid.UUID, ttlDays int) eventEnvelope {
-	t.Helper()
-
-	payload, err := json.Marshal(sessionInvalidationPayload{SessionID: sessionID, TTLDays: ttlDays})
-	require.NoError(t, err)
-
-	return eventEnvelope{
-		ID:            uuid.New(),
-		Type:          eventTypeSessionInvalidation,
-		SchemaVersion: currentSchemaVersion,
-		OccurredAt:    time.Now().UTC(),
-		Payload:       payload,
-	}
-}
-
 func mustMarshal(t *testing.T, envelope eventEnvelope) []byte {
 	t.Helper()
 
@@ -93,18 +78,6 @@ func TestHandleMessageMalformedIsPoison(t *testing.T) {
 
 	err := consumer.handleMessage(context.Background(), []byte(`{"id":`))
 	require.ErrorIs(t, err, errPoisonMessage)
-}
-
-func TestHandleMessageSessionInvalidationIsIgnored(t *testing.T) {
-	t.Parallel()
-
-	data := mustMarshal(t, newTestSessionInvalidation(t, uuid.New(), 30))
-
-	cache := &fakeLoginCache{}
-	consumer := &Consumer{loginCache: cache}
-
-	require.NoError(t, consumer.handleMessage(context.Background(), data))
-	require.Empty(t, cache.logins)
 }
 
 func TestHandleMessageCacheFailureIsTransient(t *testing.T) {

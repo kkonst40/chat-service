@@ -20,8 +20,7 @@ const (
 type eventType string
 
 const (
-	eventTypeLoginUpdate         eventType = "LOGIN_UPDATE"
-	eventTypeSessionInvalidation eventType = "SESSION_INVALIDATION"
+	eventTypeLoginUpdate eventType = "LOGIN_UPDATE"
 )
 
 var (
@@ -42,11 +41,6 @@ type eventEnvelope struct {
 type loginUpdatePayload struct {
 	UserID uuid.UUID `json:"user_id"`
 	Login  string    `json:"login"`
-}
-
-type sessionInvalidationPayload struct {
-	SessionID uuid.UUID `json:"session_id"`
-	TTLDays   int       `json:"ttl_days"`
 }
 
 func (e eventEnvelope) validate() error {
@@ -85,18 +79,6 @@ func (e eventEnvelope) validate() error {
 		}
 		if strings.TrimSpace(payload.Login) == "" {
 			return fmt.Errorf("%w: login is empty", errInvalidPayload)
-		}
-
-	case eventTypeSessionInvalidation:
-		var payload sessionInvalidationPayload
-		if err := e.payloadAs(&payload); err != nil {
-			return err
-		}
-		if payload.SessionID == uuid.Nil() {
-			return fmt.Errorf("%w: session_id is empty", errInvalidPayload)
-		}
-		if payload.TTLDays <= 0 {
-			return fmt.Errorf("%w: ttl_days must be positive", errInvalidPayload)
 		}
 
 	default:

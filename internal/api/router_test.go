@@ -15,6 +15,7 @@ import (
 	chatuserhandler "github.com/kkonst40/chat-service/internal/api/handler/chatuser"
 	messagehandler "github.com/kkonst40/chat-service/internal/api/handler/message"
 	wshandler "github.com/kkonst40/chat-service/internal/api/handler/ws"
+	wstickethandler "github.com/kkonst40/chat-service/internal/api/handler/wsticket"
 	"github.com/kkonst40/chat-service/internal/api/limit/conntracker"
 	"github.com/kkonst40/chat-service/internal/api/limit/ratelimiter"
 	"github.com/kkonst40/chat-service/internal/config"
@@ -94,7 +95,6 @@ const (
 	routerSecret   = "router-secret"
 	routerIssuer   = "router-issuer"
 	routerAudience = "router-audience"
-	routerCookie   = "session"
 )
 
 func newTestRouter(t *testing.T) (http.Handler, string) {
@@ -103,10 +103,9 @@ func newTestRouter(t *testing.T) (http.Handler, string) {
 	cfg := &config.Config{
 		RequestTimeoutSeconds: 5,
 		JWT: config.JWTConfig{
-			SecretKey:  routerSecret,
-			Issuer:     routerIssuer,
-			Audience:   routerAudience,
-			CookieName: routerCookie,
+			SecretKey: routerSecret,
+			Issuer:    routerIssuer,
+			Audience:  routerAudience,
 		},
 		RateLimiter: config.RateLimiterConfig{
 			Limit:                  1000,
@@ -124,6 +123,7 @@ func newTestRouter(t *testing.T) (http.Handler, string) {
 	messageHandler := messagehandler.New(routerMessageService{}, validator)
 	chatUserHandler := chatuserhandler.New(routerChatUserService{}, validator)
 	wsHandler := wshandler.New(hub.NewHub(), conntracker.New(10))
+	wsTicketHandler := wstickethandler.New(nil)
 
 	token := testutil.SignToken(t, testutil.TokenOptions{
 		Secret:    routerSecret,
@@ -139,7 +139,9 @@ func newTestRouter(t *testing.T) (http.Handler, string) {
 		chatUserHandler,
 		messageHandler,
 		wsHandler,
+		wsTicketHandler,
 		auth.NewTokenValidator(cfg),
+		nil,
 		limiter,
 		cfg,
 	), token
@@ -215,7 +217,7 @@ func TestRouter_Routes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			request := testutil.NewJSONRequest(tt.method, tt.target, tt.body)
-			testutil.WithCookie(request, routerCookie, token)
+			testutil.WithBearerAuth(request, token)
 			recorder := httptest.NewRecorder()
 
 			router.ServeHTTP(recorder, request)
@@ -231,7 +233,7 @@ func TestRouter_NotFoundAndMethodNotAllowed(t *testing.T) {
 
 	t.Run("not found", func(t *testing.T) {
 		request := testutil.NewJSONRequest(http.MethodGet, "/unknown", "")
-		testutil.WithCookie(request, routerCookie, token)
+		testutil.WithBearerAuth(request, token)
 		recorder := httptest.NewRecorder()
 
 		router.ServeHTTP(recorder, request)
@@ -241,7 +243,7 @@ func TestRouter_NotFoundAndMethodNotAllowed(t *testing.T) {
 
 	t.Run("method not allowed", func(t *testing.T) {
 		request := testutil.NewJSONRequest(http.MethodPatch, "/chats", "")
-		testutil.WithCookie(request, routerCookie, token)
+		testutil.WithBearerAuth(request, token)
 		recorder := httptest.NewRecorder()
 
 		router.ServeHTTP(recorder, request)
@@ -256,7 +258,7 @@ func TestRouter_RequestID(t *testing.T) {
 	requestID := "018f95a6-8d28-7000-8000-000000000008"
 
 	request := testutil.NewJSONRequest(http.MethodGet, "/chats", "")
-	testutil.WithCookie(request, routerCookie, token)
+	testutil.WithBearerAuth(request, token)
 	request.Header.Set("X-Request-ID", requestID)
 	recorder := httptest.NewRecorder()
 

@@ -12,6 +12,7 @@ import (
 	chatuserhandler "github.com/kkonst40/chat-service/internal/api/handler/chatuser"
 	messagehandler "github.com/kkonst40/chat-service/internal/api/handler/message"
 	wshandler "github.com/kkonst40/chat-service/internal/api/handler/ws"
+	wstickethandler "github.com/kkonst40/chat-service/internal/api/handler/wsticket"
 	"github.com/kkonst40/chat-service/internal/api/limit/conntracker"
 	"github.com/kkonst40/chat-service/internal/api/limit/ratelimiter"
 	"github.com/kkonst40/chat-service/internal/config"
@@ -66,6 +67,7 @@ func New(cfg *config.Config) (*App, error) {
 		wsHub          = hub.NewHub()
 		dispatcher     = dispatcher.New(wsHub, chatUserRepo)
 		tokenValidator = auth.NewTokenValidator(cfg)
+		ticketStore    = auth.NewTicketStore(redisClient, time.Duration(cfg.WSTicketTTLSeconds)*time.Second)
 		rateLimiter    = ratelimiter.New(cfg)
 		connTracker    = conntracker.New(cfg.WSConnsPerIP)
 	)
@@ -85,6 +87,7 @@ func New(cfg *config.Config) (*App, error) {
 		chatHandler     = chathandler.New(chatService, validator)
 		messageHandler  = messagehandler.New(messageService, validator)
 		wsHandler       = wshandler.New(wsHub, connTracker)
+		wsTicketHandler = wstickethandler.New(ticketStore)
 	)
 	slog.Info("handlers_initialized")
 
@@ -93,7 +96,9 @@ func New(cfg *config.Config) (*App, error) {
 		chatUserHandler,
 		messageHandler,
 		wsHandler,
+		wsTicketHandler,
 		tokenValidator,
+		ticketStore,
 		rateLimiter,
 		cfg,
 	)

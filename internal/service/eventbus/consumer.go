@@ -146,17 +146,6 @@ func (c *Consumer) handleMessage(ctx context.Context, data []byte) error {
 			"user_id", payload.UserID,
 		)
 
-	case eventTypeSessionInvalidation:
-		// Invalidation handling is intentionally not implemented yet. The
-		// event is still part of the contract, so it must not be treated as
-		// malformed and must not block the consumer.
-		slog.DebugContext(
-			ctx,
-			"kafka_event_not_handled",
-			"event_id", envelope.ID,
-			"type", envelope.Type,
-		)
-
 	default:
 		return fmt.Errorf("%w: unexpected event type %q", errPoisonMessage, envelope.Type)
 	}

@@ -293,7 +293,6 @@ func TestConsumerProcessesKafkaEventsAndUpdatesRedis(t *testing.T) {
 	})
 
 	userID := uuid.New()
-	sessionID := uuid.New()
 	firstLogin := "first_login"
 	finalLogin := "final_login"
 
@@ -302,10 +301,6 @@ func TestConsumerProcessesKafkaEventsAndUpdatesRedis(t *testing.T) {
 		{
 			Key:   []byte("user_" + userID.String()),
 			Value: mustJSON(t, eventEnvelope(eventTypeLoginUpdate, loginUpdatePayload(userID, firstLogin))),
-		},
-		{
-			Key:   []byte("session_" + sessionID.String()),
-			Value: mustJSON(t, eventEnvelope(eventTypeSessionInvalidation, sessionInvalidationPayload(sessionID, 30))),
 		},
 		{
 			Key:   []byte("user_" + userID.String()),
@@ -340,18 +335,15 @@ func TestConsumerProcessesKafkaEventsAndUpdatesRedis(t *testing.T) {
 	}
 }
 
-const (
-	eventTypeLoginUpdate         = "LOGIN_UPDATE"
-	eventTypeSessionInvalidation = "SESSION_INVALIDATION"
-)
+const eventTypeLoginUpdate = "LOGIN_UPDATE"
 
 func eventEnvelope(eventType string, payload any) map[string]any {
 	return map[string]any{
-		"id":             uuid.New(),
-		"type":           eventType,
+		"id":            uuid.New(),
+		"type":          eventType,
 		"schema_version": 1,
-		"occurred_at":    time.Now().UTC(),
-		"payload":        payload,
+		"occurred_at":   time.Now().UTC(),
+		"payload":       payload,
 	}
 }
 
@@ -359,13 +351,6 @@ func loginUpdatePayload(userID uuid.UUID, login string) map[string]any {
 	return map[string]any{
 		"user_id": userID,
 		"login":   login,
-	}
-}
-
-func sessionInvalidationPayload(sessionID uuid.UUID, ttlDays int) map[string]any {
-	return map[string]any{
-		"session_id": sessionID,
-		"ttl_days":   ttlDays,
 	}
 }
 
