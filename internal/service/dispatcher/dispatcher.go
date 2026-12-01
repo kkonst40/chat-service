@@ -8,31 +8,31 @@ import (
 )
 
 type Dispatcher struct {
-	broadcaster Broadcaster
-	userRepo    UserRepository
+	broadcaster  Broadcaster
+	chatUserRepo ChatUserRepository
 }
 
 type Broadcaster interface {
 	BroadcastToUsers(userIDs []uuid.UUID, e event.Event)
 }
 
-type UserRepository interface {
+type ChatUserRepository interface {
 	GetChatUserIDs(ctx context.Context, chatID uuid.UUID) ([]uuid.UUID, error)
 }
 
 func New(
 	broadcaster Broadcaster,
-	userRepo UserRepository,
+	chatUserRepo ChatUserRepository,
 ) *Dispatcher {
 	return &Dispatcher{
-		broadcaster: broadcaster,
-		userRepo:    userRepo,
+		broadcaster:  broadcaster,
+		chatUserRepo: chatUserRepo,
 	}
 }
 
 func (d *Dispatcher) Publish(e event.Event, userIDs ...uuid.UUID) {
 	if len(userIDs) == 0 {
-		userIDs, _ = d.userRepo.GetChatUserIDs(context.TODO(), e.ChatID)
+		userIDs, _ = d.chatUserRepo.GetChatUserIDs(context.TODO(), e.ChatID)
 	}
 
 	d.broadcaster.BroadcastToUsers(userIDs, e)

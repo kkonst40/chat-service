@@ -27,7 +27,12 @@ type Consumer struct {
 	loginCache UserLoginCache
 }
 
-const topicConsumerGroup = "iapp-consumer-group"
+const (
+	topicConsumerGroup = "iapp-consumer-group"
+
+	fetchRetryMin = time.Second
+	fetchRetryMax = 30 * time.Second
+)
 
 func NewConsumer(cfg *config.Config, userLoginCache UserLoginCache) *Consumer {
 	return &Consumer{
@@ -50,22 +55,36 @@ func (c *Consumer) Run(ctx context.Context) {
 		}
 	}()
 
+	retryDelay := fetchRetryMin
+
 	for {
 		msg, err := c.reader.FetchMessage(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
-			slog.Error("kafka_fetch_failed", "error", err)
+
+			slog.Error("kafka_fetch_failed", "error", err, "retry_in", retryDelay)
+
+			timer := time.NewTimer(retryDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+
+			retryDelay = min(retryDelay*2, fetchRetryMax)
 			continue
 		}
+		retryDelay = fetchRetryMin
 
 		slog.Debug(
 			"kafka_record",
 			"topic", msg.Topic,
 			"partition", msg.Partition,
 			"offset", msg.Offset,
-			"key", string(msg.Key),
+			"key_len", len(msg.Key),
 			"value_bytes", len(msg.Value),
 		)
 
@@ -75,7 +94,7 @@ func (c *Consumer) Run(ctx context.Context) {
 				"topic", msg.Topic,
 				"partition", msg.Partition,
 				"offset", msg.Offset,
-				"key", string(msg.Key),
+				"key_len", len(msg.Key),
 				"error", err,
 			)
 

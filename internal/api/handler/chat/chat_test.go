@@ -84,7 +84,7 @@ func TestGetChat(t *testing.T) {
 	var response struct {
 		ID      uuid.UUID `json:"id"`
 		Name    string    `json:"name"`
-		IsGroup bool      `json:"isGroup"`
+		IsGroup bool      `json:"is_group"`
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	require.Equal(t, testutil.ChatID, response.ID)
@@ -129,7 +129,7 @@ func TestGetChats_Filters(t *testing.T) {
 func TestCreateGroupChat(t *testing.T) {
 	service := &fakeChatService{createdChat: testutil.NewChat(testutil.ChatID, "team", true)}
 	handler := New(service, apihandler.NewValidator())
-	request := newRequestWithUser(http.MethodPost, "/chats/group", `{"name":"team","userNames":["alice"]}`)
+	request := newRequestWithUser(http.MethodPost, "/chats/group", `{"name":"team","user_names":["alice"]}`)
 	recorder := httptest.NewRecorder()
 
 	handler.CreateGroupChat(recorder, request)
@@ -147,8 +147,8 @@ func TestCreateGroupChat_Validation(t *testing.T) {
 		body string
 	}{
 		{name: "malformed JSON", body: `{`},
-		{name: "unknown field", body: `{"name":"team","userNames":["alice"],"extra":true}`},
-		{name: "missing name", body: `{"userNames":["alice"]}`},
+		{name: "unknown field", body: `{"name":"team","user_names":["alice"],"extra":true}`},
+		{name: "missing name", body: `{"user_names":["alice"]}`},
 		{name: "missing users", body: `{"name":"team"}`},
 	}
 
@@ -168,7 +168,7 @@ func TestCreateGroupChat_Validation(t *testing.T) {
 func TestCreatePersonalChat(t *testing.T) {
 	service := &fakeChatService{createdChat: testutil.NewChat(testutil.ChatID, "", false)}
 	handler := New(service, apihandler.NewValidator())
-	request := newRequestWithUser(http.MethodPost, "/chats/personal", `{"userName":"alice"}`)
+	request := newRequestWithUser(http.MethodPost, "/chats/personal", `{"user_name":"alice"}`)
 	recorder := httptest.NewRecorder()
 
 	handler.CreatePersonalChat(recorder, request)

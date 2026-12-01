@@ -15,7 +15,7 @@ type Chat struct {
 type ChatFilter string
 
 const (
-	AllChats      = ChatFilter("all")
-	PersonalChats = ChatFilter("personal")
-	GroupChats    = ChatFilter("group")
+	AllChats      ChatFilter = "all"
+	PersonalChats ChatFilter = "personal"
+	GroupChats    ChatFilter = "group"
 )

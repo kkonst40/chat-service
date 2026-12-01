@@ -11,8 +11,9 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/kkonst40/chat-service/migrations"
 	"github.com/kkonst40/chat-service/internal/config"
+	"github.com/kkonst40/chat-service/internal/observability/logger"
+	"github.com/kkonst40/chat-service/migrations"
 	"github.com/pressly/goose/v3"
 )
 
@@ -22,6 +23,13 @@ func main() {
 		fmt.Fprintf(os.Stderr, "config loading failed: %v\n", err)
 		os.Exit(1)
 	}
+
+	log, err := logger.New(cfg.Env, cfg.LogLevel, os.Stdout)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "logger initialization failed: %v\n", err)
+		os.Exit(1)
+	}
+	slog.SetDefault(log)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
@@ -41,7 +49,11 @@ func main() {
 		slog.Error("database_open_failed", "error", err)
 		os.Exit(1)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			slog.Warn("database_close_failed", "error", err)
+		}
+	}()
 
 	db.SetMaxOpenConns(1)
 

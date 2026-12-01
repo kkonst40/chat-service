@@ -26,7 +26,8 @@ import (
 
 	"github.com/kkonst40/chat-service/internal/config"
 	"github.com/kkonst40/chat-service/internal/domain/model"
-	postgresrepo "github.com/kkonst40/chat-service/internal/repository/postgres"
+	chatrepo "github.com/kkonst40/chat-service/internal/repository/chat"
+	chatuserrepo "github.com/kkonst40/chat-service/internal/repository/chatuser"
 	"github.com/kkonst40/chat-service/internal/service/cache"
 	"github.com/kkonst40/chat-service/internal/service/eventbus"
 	"github.com/kkonst40/chat-service/migrations"
@@ -209,8 +210,8 @@ func TestPostgresRepositories(t *testing.T) {
 	ctx := context.Background()
 	truncateChatTables(t)
 
-	chatRepo := postgresrepo.NewChatRepository(testPool)
-	userRepo := postgresrepo.NewUserRepository(testPool)
+	chatRepo := chatrepo.New(testPool)
+	chatUserRepo := chatuserrepo.New(testPool)
 
 	chat := &model.Chat{
 		ID:            uuid.New(),
@@ -233,7 +234,7 @@ func TestPostgresRepositories(t *testing.T) {
 		t.Fatalf("stored chat = %+v", storedChat)
 	}
 
-	inChat, err := userRepo.UserInChat(ctx, chat.ID, memberID)
+	inChat, err := chatUserRepo.UserInChat(ctx, chat.ID, memberID)
 	if err != nil {
 		t.Fatalf("UserInChat() error = %v", err)
 	}
@@ -241,7 +242,7 @@ func TestPostgresRepositories(t *testing.T) {
 		t.Fatal("member is not in chat")
 	}
 
-	inChat, err = userRepo.UserInChat(ctx, chat.ID, uuid.New())
+	inChat, err = chatUserRepo.UserInChat(ctx, chat.ID, uuid.New())
 	if err != nil {
 		t.Fatalf("UserInChat() error = %v", err)
 	}

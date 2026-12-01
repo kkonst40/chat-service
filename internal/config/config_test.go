@@ -45,6 +45,7 @@ func setValidEnv(t *testing.T) {
 
 func TestLoad_ValidEnvironment(t *testing.T) {
 	setValidEnv(t)
+	t.Setenv("MAX_REQUEST_BODY_BYTES", "")
 
 	cfg, err := Load()
 	require.NoError(t, err)
@@ -55,6 +56,36 @@ func TestLoad_ValidEnvironment(t *testing.T) {
 	require.Equal(t, "chat-password", cfg.DB.Password)
 	require.Equal(t, 1, cfg.Redis.DB)
 	require.Equal(t, 40, cfg.RateLimiter.MaxBurst)
+	require.Equal(t, DefaultMaxRequestBodyBytes, cfg.MaxRequestBodyBytes)
+}
+
+func TestLoad_MaxRequestBodyBytesOverride(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("MAX_REQUEST_BODY_BYTES", "2048")
+
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.Equal(t, int64(2048), cfg.MaxRequestBodyBytes)
+}
+
+func TestLoad_MaxRequestBodyBytesMustBePositive(t *testing.T) {
+	for _, value := range []string{"0", "-1"} {
+		t.Run(value, func(t *testing.T) {
+			setValidEnv(t)
+			t.Setenv("MAX_REQUEST_BODY_BYTES", value)
+
+			_, err := Load()
+			require.ErrorContains(t, err, "MAX_REQUEST_BODY_BYTES must be greater than zero")
+		})
+	}
+}
+
+func TestLoad_MaxRequestBodyBytesMustBeInteger(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("MAX_REQUEST_BODY_BYTES", "not-a-number")
+
+	_, err := Load()
+	require.ErrorContains(t, err, "not-a-number")
 }
 
 func TestLoad_MissingRequiredVariable(t *testing.T) {

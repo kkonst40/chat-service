@@ -11,14 +11,14 @@ import (
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
+	"github.com/kkonst40/chat-service/internal/observability/audit"
 	"github.com/kkonst40/chat-service/internal/repository"
-	"github.com/kkonst40/chat-service/internal/service/audit"
 )
 
 type Service struct {
-	chatRepository ChatRepository
-	userService    UserService
-	dispatcher     Dispatcher
+	chatRepository  ChatRepository
+	chatUserService ChatUserService
+	dispatcher      Dispatcher
 }
 
 type ChatRepository interface {
@@ -32,8 +32,8 @@ type ChatRepository interface {
 	ChatExists(ctx context.Context, chatID uuid.UUID) (bool, error)
 }
 
-type UserService interface {
-	GetChatUser(ctx context.Context, chatID uuid.UUID, userID uuid.UUID) (model.User, error)
+type ChatUserService interface {
+	GetChatUser(ctx context.Context, chatID uuid.UUID, userID uuid.UUID) (model.ChatUser, error)
 	GetChatUserIDs(ctx context.Context, chatID uuid.UUID) ([]uuid.UUID, error)
 	GetUserIDs(ctx context.Context, userLogins []string) (map[string]uuid.UUID, error)
 	GetUserLogins(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]string, error)
@@ -47,21 +47,17 @@ type Dispatcher interface {
 
 func New(
 	chatRepository ChatRepository,
-	userService UserService,
+	chatUserService ChatUserService,
 	dispatcher Dispatcher,
 ) *Service {
-	service := Service{
-		chatRepository: chatRepository,
-		userService:    userService,
-		dispatcher:     dispatcher,
+	return &Service{
+		chatRepository:  chatRepository,
+		chatUserService: chatUserService,
+		dispatcher:      dispatcher,
 	}
-
-	return &service
 }
 
 func (s *Service) GetChat(ctx context.Context, chatID uuid.UUID) (model.Chat, error) {
-	slog.DebugContext(ctx, "chatService.GetChat", "chatID", chatID)
-
 	chat, err := s.chatRepository.GetChat(ctx, chatID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -69,25 +65,23 @@ func (s *Service) GetChat(ctx context.Context, chatID uuid.UUID) (model.Chat, er
 		}
 		return model.Chat{}, fmt.Errorf("get chat %v: %w", chatID, err)
 	}
-	slog.DebugContext(ctx, "chat retrieved")
+	slog.DebugContext(ctx, "chat_fetched", "chat_id", chatID)
 
 	return chat, nil
 }
 
 func (s *Service) GetUserChats(ctx context.Context, userID uuid.UUID, filter model.ChatFilter) ([]model.Chat, error) {
-	slog.DebugContext(ctx, "chatService.GetUserChats")
-
 	chats, err := s.chatRepository.GetUserChats(ctx, userID, filter)
 	if err != nil {
 		return nil, fmt.Errorf("get user %v chats: %w", userID, err)
 	}
-	slog.DebugContext(ctx, "chats retrieved")
+	slog.DebugContext(ctx, "chats_fetched", "user_id", userID, "count", len(chats))
 
 	if filter == model.GroupChats {
 		return chats, nil
 	}
 
-	chatsInterlocutors, err := s.userService.GetPersonalChatsInterlocutors(ctx, userID)
+	chatsInterlocutors, err := s.chatUserService.GetPersonalChatsInterlocutors(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get user %v chats: %w", userID, err)
 	}
@@ -97,7 +91,7 @@ func (s *Service) GetUserChats(ctx context.Context, userID uuid.UUID, filter mod
 		userIDs = append(userIDs, interlocutorID)
 	}
 
-	logins, err := s.userService.GetUserLogins(ctx, userIDs)
+	logins, err := s.chatUserService.GetUserLogins(ctx, userIDs)
 	if err != nil {
 		return nil, fmt.Errorf("get user %v chats: %w", userID, err)
 	}
@@ -112,8 +106,6 @@ func (s *Service) GetUserChats(ctx context.Context, userID uuid.UUID, filter mod
 }
 
 func (s *Service) CreateGroupChat(ctx context.Context, name string, userNames []string, requesterID uuid.UUID) (model.Chat, error) {
-	slog.DebugContext(ctx, "chatService.CreateChat")
-
 	newID := uuid.NewV7()
 
 	chat := model.Chat{
@@ -123,7 +115,7 @@ func (s *Service) CreateGroupChat(ctx context.Context, name string, userNames []
 		LastMessageAt: time.Now(),
 	}
 
-	userIDsMap, err := s.userService.GetUserIDs(ctx, userNames)
+	userIDsMap, err := s.chatUserService.GetUserIDs(ctx, userNames)
 	if err != nil {
 		return model.Chat{}, fmt.Errorf("get user IDs before create chat: %w", err)
 	}
@@ -140,14 +132,14 @@ func (s *Service) CreateGroupChat(ctx context.Context, name string, userNames []
 	if err != nil {
 		return model.Chat{}, fmt.Errorf("create chat: %w", err)
 	}
-	slog.DebugContext(ctx, "chat created")
+	slog.DebugContext(ctx, "chat_created", "chat_id", chat.ID)
 
 	audit.Success(
 		ctx,
 		"chat.created",
-		"actor_id", requesterID,
-		"chat_id", chat.ID,
-		"target_ids", userIDs,
+		slog.Any("actor_id", requesterID),
+		slog.Any("chat_id", chat.ID),
+		slog.Any("target_ids", userIDs),
 	)
 
 	// The repository already inserted the creator and all initial participants.
@@ -165,8 +157,6 @@ func (s *Service) CreateGroupChat(ctx context.Context, name string, userNames []
 }
 
 func (s *Service) CreatePersonalChat(ctx context.Context, userID1 uuid.UUID, userName2 string) (model.Chat, error) {
-	slog.DebugContext(ctx, "chatService.CreatePersonalChat", "user_id", userID1)
-
 	newID := uuid.NewV7()
 
 	chat := model.Chat{
@@ -176,28 +166,28 @@ func (s *Service) CreatePersonalChat(ctx context.Context, userID1 uuid.UUID, use
 		LastMessageAt: time.Now(),
 	}
 
-	idMap, err := s.userService.GetUserIDs(ctx, []string{userName2})
+	idMap, err := s.chatUserService.GetUserIDs(ctx, []string{userName2})
 	if err != nil {
 		return model.Chat{}, fmt.Errorf("create personal chat: %w", err)
 	}
 
 	userID2, ok := idMap[userName2]
 	if !ok {
-		return model.Chat{}, fmt.Errorf("%w: user name '%s'", errs.ErrUserNotFound, userName2)
+		return model.Chat{}, fmt.Errorf("%w: name", errs.ErrUserNotFound)
 	}
 
 	err = s.chatRepository.CreatePersonalChat(ctx, &chat, userID1, userID2)
 	if err != nil {
 		return model.Chat{}, fmt.Errorf("create personal chat: %w", err)
 	}
-	slog.DebugContext(ctx, "personal chat created")
+	slog.DebugContext(ctx, "personal_chat_created", "chat_id", chat.ID)
 
 	audit.Success(
 		ctx,
 		"chat.created",
-		"actor_id", userID1,
-		"chat_id", chat.ID,
-		"target_id", userID2,
+		slog.Any("actor_id", userID1),
+		slog.Any("chat_id", chat.ID),
+		slog.Any("target_id", userID2),
 	)
 
 	s.dispatcher.Publish(event.Event{
@@ -212,8 +202,6 @@ func (s *Service) CreatePersonalChat(ctx context.Context, userID1 uuid.UUID, use
 }
 
 func (s *Service) UpdateChatName(ctx context.Context, chatID uuid.UUID, name string, requesterID uuid.UUID) error {
-	slog.DebugContext(ctx, "chatService.UpdateChatName", "chatID", chatID)
-
 	if err := s.authorizeChat(ctx, chatID, requesterID, model.Admin); err != nil {
 		return err
 	}
@@ -225,14 +213,14 @@ func (s *Service) UpdateChatName(ctx context.Context, chatID uuid.UUID, name str
 		}
 		return fmt.Errorf("update chat %v name: %w", chatID, err)
 	}
-	slog.DebugContext(ctx, "chat name updated")
+	slog.DebugContext(ctx, "chat_renamed", "chat_id", chatID)
 
 	audit.Success(
 		ctx,
 		"chat.renamed",
-		"actor_id", requesterID,
-		"chat_id", chatID,
-		"target_id", chatID,
+		slog.Any("actor_id", requesterID),
+		slog.Any("chat_id", chatID),
+		slog.Any("target_id", chatID),
 	)
 
 	s.dispatcher.Publish(event.Event{
@@ -247,13 +235,11 @@ func (s *Service) UpdateChatName(ctx context.Context, chatID uuid.UUID, name str
 }
 
 func (s *Service) DeleteChat(ctx context.Context, chatID uuid.UUID, requesterID uuid.UUID) error {
-	slog.DebugContext(ctx, "chatService.DeleteChat", "chatID", chatID)
-
 	if err := s.authorizeChat(ctx, chatID, requesterID, model.Owner); err != nil {
 		return err
 	}
 
-	userIDs, err := s.userService.GetChatUserIDs(ctx, chatID)
+	userIDs, err := s.chatUserService.GetChatUserIDs(ctx, chatID)
 	if err != nil {
 		return fmt.Errorf("get chat %v user ids: %w", chatID, err)
 	}
@@ -262,14 +248,14 @@ func (s *Service) DeleteChat(ctx context.Context, chatID uuid.UUID, requesterID 
 	if err != nil {
 		return fmt.Errorf("delete chat %v: %w", chatID, err)
 	}
-	slog.DebugContext(ctx, "chat deleted")
+	slog.DebugContext(ctx, "chat_deleted", "chat_id", chatID)
 
 	audit.Success(
 		ctx,
 		"chat.deleted",
-		"actor_id", requesterID,
-		"chat_id", chatID,
-		"target_ids", userIDs,
+		slog.Any("actor_id", requesterID),
+		slog.Any("chat_id", chatID),
+		slog.Any("target_ids", userIDs),
 	)
 
 	s.dispatcher.Publish(event.Event{
@@ -289,7 +275,7 @@ func (s *Service) authorizeChat(ctx context.Context, chatID, requesterID uuid.UU
 		return fmt.Errorf("get chat %v: %w", chatID, err)
 	}
 
-	requester, err := s.userService.GetChatUser(ctx, chatID, requesterID)
+	requester, err := s.chatUserService.GetChatUser(ctx, chatID, requesterID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			// Do not reveal whether the chat exists to a non-member.
@@ -303,7 +289,7 @@ func (s *Service) authorizeChat(ctx context.Context, chatID, requesterID uuid.UU
 		return fmt.Errorf("get chat %v user %v: %w", chatID, requesterID, err)
 	}
 
-	if model.UserPriority[requester.Role] < model.UserPriority[minRole] {
+	if model.RolePriority[requester.Role] < model.RolePriority[minRole] {
 		return fmt.Errorf(
 			"%w: user %v has no permission in chat %v",
 			errs.ErrForbidden,
@@ -315,11 +301,11 @@ func (s *Service) authorizeChat(ctx context.Context, chatID, requesterID uuid.UU
 	return nil
 }
 
-func (s *Service) ChatExists(ctx context.Context, chatID uuid.UUID) bool {
+func (s *Service) ChatExists(ctx context.Context, chatID uuid.UUID) (bool, error) {
 	exists, err := s.chatRepository.ChatExists(ctx, chatID)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("check chat %v existence: %w", chatID, err)
 	}
 
-	return exists
+	return exists, nil
 }

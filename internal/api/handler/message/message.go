@@ -3,12 +3,10 @@ package message
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"uuid"
 
-	"github.com/go-playground/validator/v10"
 	"github.com/kkonst40/chat-service/internal/api/dto"
 	"github.com/kkonst40/chat-service/internal/api/handler"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
@@ -18,7 +16,7 @@ import (
 
 type Handler struct {
 	messageService MessageService
-	validate       *validator.Validate
+	validate       *handler.RequestValidator
 }
 
 type MessageService interface {
@@ -29,7 +27,7 @@ type MessageService interface {
 	DeleteMessage(ctx context.Context, msgID uuid.UUID, requesterID uuid.UUID) error
 }
 
-func New(newMessageService MessageService, validate *validator.Validate) *Handler {
+func New(newMessageService MessageService, validate *handler.RequestValidator) *Handler {
 	return &Handler{
 		messageService: newMessageService,
 		validate:       validate,
@@ -77,8 +75,6 @@ func (h *Handler) GetChatMessages(w http.ResponseWriter, r *http.Request) {
 		handler.WriteError(ctx, w, err)
 		return
 	}
-
-	slog.DebugContext(ctx, "chat messages retrieved", "chatID", chatID)
 
 	resp := dto.GetMessagesResponse{
 		Messages: make([]dto.GetMessageResponse, 0, len(messages)),
@@ -129,7 +125,7 @@ func (h *Handler) CreateMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req dto.CreateMessageRequest
-	if err := handler.BindJSON(r, &req, h.validate); err != nil {
+	if err := handler.BindJSON(w, r, &req, h.validate); err != nil {
 		handler.WriteError(ctx, w, handler.HandleValidationErr(err))
 		return
 	}
@@ -153,7 +149,7 @@ func (h *Handler) ForwardMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req dto.ForwardMessageRequest
-	if err := handler.BindJSON(r, &req, h.validate); err != nil {
+	if err := handler.BindJSON(w, r, &req, h.validate); err != nil {
 		handler.WriteError(ctx, w, handler.HandleValidationErr(err))
 		return
 	}
@@ -181,7 +177,7 @@ func (h *Handler) UpdateMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req dto.UpdateMessageRequest
-	if err := handler.BindJSON(r, &req, h.validate); err != nil {
+	if err := handler.BindJSON(w, r, &req, h.validate); err != nil {
 		handler.WriteError(ctx, w, handler.HandleValidationErr(err))
 		return
 	}

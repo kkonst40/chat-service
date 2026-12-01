@@ -22,15 +22,15 @@ import (
 	"github.com/kkonst40/chat-service/internal/api/requestinfo"
 	"github.com/kkonst40/chat-service/internal/config"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
+	"github.com/kkonst40/chat-service/internal/observability/logger"
 	"github.com/kkonst40/chat-service/internal/service/auth"
-	"github.com/kkonst40/chat-service/internal/service/logger"
 )
 
 func captureDefaultLogger(t *testing.T) *bytes.Buffer {
 	t.Helper()
 
 	var buf bytes.Buffer
-	log, err := logger.New("prod", &buf)
+	log, err := logger.New("prod", "", &buf)
 	require.NoError(t, err)
 
 	previous := slog.Default()
@@ -130,7 +130,7 @@ func TestLoggerAccessLogLevelsAndFields(t *testing.T) {
 			write: func(ctx context.Context, w http.ResponseWriter) {
 				apihandler.WriteError(ctx, w, errs.ErrUnauthorized)
 			},
-			wantLevel: "WARN",
+			wantLevel: "INFO",
 			wantKind:  "unauthorized",
 		},
 		{
@@ -138,7 +138,7 @@ func TestLoggerAccessLogLevelsAndFields(t *testing.T) {
 			write: func(ctx context.Context, w http.ResponseWriter) {
 				apihandler.WriteError(ctx, w, errs.ErrForbidden)
 			},
-			wantLevel: "WARN",
+			wantLevel: "INFO",
 			wantKind:  "forbidden",
 		},
 		{
@@ -174,7 +174,8 @@ func TestLoggerAccessLogLevelsAndFields(t *testing.T) {
 
 			entry := entries[0]
 			require.Equal(t, tt.wantLevel, entry["level"])
-			require.Equal(t, "/test", entry["path"])
+			require.Equal(t, "unmatched", entry["route"])
+			require.NotContains(t, entry, "path")
 			require.NotContains(t, buf.String(), "secret=query")
 
 			requestID, ok := entry["request_id"].(string)
@@ -190,11 +191,13 @@ func TestLoggerAccessLogLevelsAndFields(t *testing.T) {
 				require.Equal(t, tt.wantKind, entry["error_kind"])
 			}
 			if tt.wantLevel == "ERROR" {
-				require.Nil(t, entry["error"])
+				require.NotEmpty(t, entry["error"])
 
 				errorType, ok := entry["error_type"].(string)
 				require.True(t, ok, "error_type is missing for 5xx")
 				require.NotEmpty(t, errorType)
+			} else {
+				require.Nil(t, entry["error"])
 			}
 		})
 	}
@@ -250,7 +253,7 @@ func TestAuthAddsUserIDToAccessLogWithoutSeparateLog(t *testing.T) {
 	require.Equal(t, userID.String(), entries[0]["user_id"])
 }
 
-func TestLogger5xxDoesNotLogRawError(t *testing.T) {
+func TestLogger5xxLogsSanitizedError(t *testing.T) {
 	buf := captureDefaultLogger(t)
 
 	handler := Logger(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -267,7 +270,11 @@ func TestLogger5xxDoesNotLogRawError(t *testing.T) {
 
 	entries := accessLogEntries(t, buf)
 	require.Len(t, entries, 1)
-	require.Nil(t, entries[0]["error"])
+
+	errorText, ok := entries[0]["error"].(string)
+	require.True(t, ok, "error is missing for 5xx")
+	require.Contains(t, errorText, "internal error")
+	require.Contains(t, errorText, "[REDACTED]")
 
 	errorType, ok := entries[0]["error_type"].(string)
 	require.True(t, ok, "error_type is missing")
@@ -390,7 +397,7 @@ func TestLimitRateDoesNotLogAllowedRequestsAndLogs429(t *testing.T) {
 		require.Equal(t, "WARN", entry["level"])
 		require.Equal(t, "rate_limited", entry["error_kind"])
 		require.Equal(t, "192.0.2.10", entry["client_ip"])
-		require.Equal(t, "/rate", entry["path"])
+		require.Equal(t, "unmatched", entry["route"])
 		require.Contains(t, entry, "limit")
 	})
 }

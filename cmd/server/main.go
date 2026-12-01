@@ -11,7 +11,7 @@ import (
 
 	"github.com/kkonst40/chat-service/internal/app"
 	"github.com/kkonst40/chat-service/internal/config"
-	"github.com/kkonst40/chat-service/internal/service/logger"
+	"github.com/kkonst40/chat-service/internal/observability/logger"
 )
 
 func main() {
@@ -21,7 +21,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	log, err := logger.New(cfg.Env, os.Stdout)
+	log, err := logger.New(cfg.Env, cfg.LogLevel, os.Stdout)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "logger initialization failed: %v\n", err)
 		os.Exit(1)

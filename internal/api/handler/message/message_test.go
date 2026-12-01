@@ -184,10 +184,10 @@ func TestGetChatMessages_ReplyTo(t *testing.T) {
 		Messages []struct {
 			ReplyTo *struct {
 				ID       uuid.UUID `json:"id"`
-				UserID   uuid.UUID `json:"userId"`
-				UserName string    `json:"userName"`
+				UserID   uuid.UUID `json:"user_id"`
+				UserName string    `json:"user_name"`
 				Text     string    `json:"text"`
-			} `json:"replyTo"`
+			} `json:"reply_to"`
 		} `json:"messages"`
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
@@ -201,7 +201,7 @@ func TestGetChatMessages_ReplyTo(t *testing.T) {
 func TestCreateMessageWithReply(t *testing.T) {
 	service := &fakeMessageService{}
 	handler := New(service, apihandler.NewValidator())
-	body := `{"text":"hello","replyToMessageId":"` + testutil.MessageID.String() + `"}`
+	body := `{"text":"hello","reply_to_message_id":"` + testutil.MessageID.String() + `"}`
 	request := newMessageRequest(http.MethodPost, "/chats/"+testutil.ChatID.String()+"/messages", body)
 	request.SetPathValue("chatId", testutil.ChatID.String())
 	recorder := httptest.NewRecorder()
@@ -275,9 +275,9 @@ func TestGetChatMessages_ForwardedFrom(t *testing.T) {
 	var response struct {
 		Messages []struct {
 			ForwardedFrom *struct {
-				UserID   uuid.UUID `json:"userId"`
-				UserName string    `json:"userName"`
-			} `json:"forwardedFrom"`
+				UserID   uuid.UUID `json:"user_id"`
+				UserName string    `json:"user_name"`
+			} `json:"forwarded_from"`
 		} `json:"messages"`
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
@@ -290,7 +290,7 @@ func TestGetChatMessages_ForwardedFrom(t *testing.T) {
 func TestForwardMessage(t *testing.T) {
 	service := &fakeMessageService{}
 	handler := New(service, apihandler.NewValidator())
-	body := `{"messageId":"` + testutil.MessageID.String() + `"}`
+	body := `{"message_id":"` + testutil.MessageID.String() + `"}`
 	request := newMessageRequest(http.MethodPost, "/chats/"+testutil.ChatID.String()+"/messages/forward", body)
 	request.SetPathValue("chatId", testutil.ChatID.String())
 	recorder := httptest.NewRecorder()
@@ -310,7 +310,7 @@ func TestForwardMessage_Validation(t *testing.T) {
 	}{
 		{name: "malformed JSON", body: `{`},
 		{name: "missing message ID", body: `{}`},
-		{name: "unknown field", body: `{"messageId":"` + testutil.MessageID.String() + `","extra":1}`},
+		{name: "unknown field", body: `{"message_id":"` + testutil.MessageID.String() + `","extra":1}`},
 	}
 
 	for _, tt := range tests {
@@ -329,7 +329,7 @@ func TestForwardMessage_Validation(t *testing.T) {
 
 func TestForwardMessage_ServiceError(t *testing.T) {
 	handler := New(&fakeMessageService{forwardErr: errs.ErrMsgNotFound}, apihandler.NewValidator())
-	body := `{"messageId":"` + testutil.MessageID.String() + `"}`
+	body := `{"message_id":"` + testutil.MessageID.String() + `"}`
 	request := newMessageRequest(http.MethodPost, "/chats/"+testutil.ChatID.String()+"/messages/forward", body)
 	request.SetPathValue("chatId", testutil.ChatID.String())
 	recorder := httptest.NewRecorder()

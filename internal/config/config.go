@@ -4,7 +4,11 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 )
+
+// DefaultMaxRequestBodyBytes is the default maximum size of a JSON request body.
+const DefaultMaxRequestBodyBytes int64 = 1 << 20
 
 type DBConfig struct {
 	Host     string
@@ -42,9 +46,11 @@ type RateLimiterConfig struct {
 
 type Config struct {
 	Env                   string
+	LogLevel              string
 	Port                  string
 	SSOAddress            string
 	RequestTimeoutSeconds int
+	MaxRequestBodyBytes   int64
 	LoginCacheTTLHours    int
 	WSConnsPerIP          int
 	JWT                   JWTConfig
@@ -98,11 +104,33 @@ func Load() (*Config, error) {
 		return valInt
 	}
 
+	getOptionalEnvInt64 := func(key string, defaultValue int64) int64 {
+		val, ok := os.LookupEnv(key)
+		if !ok || strings.TrimSpace(val) == "" {
+			return defaultValue
+		}
+
+		val = strings.TrimSpace(val)
+		valInt, err := strconv.ParseInt(val, 10, 64)
+		if err != nil {
+			if errNotInt == nil {
+				errNotInt = fmt.Errorf("environment variables must be integer: %s", val)
+			} else {
+				errNotInt = fmt.Errorf("%w, %s", errNotInt, val)
+			}
+			return defaultValue
+		}
+
+		return valInt
+	}
+
 	cfg := &Config{
 		Env:                   getEnvString("ENV"),
+		LogLevel:              os.Getenv("LOG_LEVEL"),
 		Port:                  getEnvString("PORT"),
 		SSOAddress:            getEnvString("SSO_URL"),
 		RequestTimeoutSeconds: getEnvInt("REQUEST_TIMEOUT"),
+		MaxRequestBodyBytes:   getOptionalEnvInt64("MAX_REQUEST_BODY_BYTES", DefaultMaxRequestBodyBytes),
 		LoginCacheTTLHours:    getEnvInt("LOGIN_CACHE_TTL"),
 		WSConnsPerIP:          getEnvInt("WSCONNS_PER_IP"),
 		JWT: JWTConfig{
@@ -144,6 +172,15 @@ func Load() (*Config, error) {
 			errResult = errNotInt
 		} else {
 			errResult = fmt.Errorf("%w; %w", errResult, errNotInt)
+		}
+	}
+
+	if cfg.MaxRequestBodyBytes <= 0 {
+		errInvalidValue := fmt.Errorf("MAX_REQUEST_BODY_BYTES must be greater than zero")
+		if errResult == nil {
+			errResult = errInvalidValue
+		} else {
+			errResult = fmt.Errorf("%w; %w", errResult, errInvalidValue)
 		}
 	}
 

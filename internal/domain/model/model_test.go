@@ -9,7 +9,7 @@ import (
 	"github.com/kkonst40/chat-service/internal/testutil"
 )
 
-func TestUserPriority(t *testing.T) {
+func TestRolePriority(t *testing.T) {
 	tests := []struct {
 		role model.Role
 		want int
@@ -21,7 +21,7 @@ func TestUserPriority(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		require.Equal(t, tt.want, model.UserPriority[tt.role])
+		require.Equal(t, tt.want, model.RolePriority[tt.role])
 	}
 }
 
@@ -38,10 +38,10 @@ func TestChatFilterConstants(t *testing.T) {
 }
 
 func TestFixtures(t *testing.T) {
-	user := testutil.NewUser(testutil.UserID, testutil.ChatID, model.Admin)
-	require.Equal(t, testutil.UserID, user.ID)
-	require.Equal(t, testutil.ChatID, user.ChatID)
-	require.Equal(t, model.Admin, user.Role)
+	chatUser := testutil.NewChatUser(testutil.UserID, testutil.ChatID, model.Admin)
+	require.Equal(t, testutil.UserID, chatUser.ID)
+	require.Equal(t, testutil.ChatID, chatUser.ChatID)
+	require.Equal(t, model.Admin, chatUser.Role)
 
 	chat := testutil.NewChat(testutil.ChatID, "team", true)
 	require.Equal(t, testutil.ChatID, chat.ID)

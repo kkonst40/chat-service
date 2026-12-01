@@ -43,7 +43,7 @@ func TestEventPayloadJSONContract(t *testing.T) {
 				MsgID: testutil.MessageID, UserID: userID, UserName: "alice", Text: "hello",
 			},
 			want: map[string]any{
-				"msgId": testutil.MessageID.String(), "userId": userID.String(), "userName": "alice", "text": "hello",
+				"msg_id": testutil.MessageID.String(), "user_id": userID.String(), "user_name": "alice", "text": "hello",
 			},
 		},
 		{
@@ -55,10 +55,10 @@ func TestEventPayloadJSONContract(t *testing.T) {
 				},
 			},
 			want: map[string]any{
-				"msgId": testutil.MessageID.String(), "userId": userID.String(), "userName": "alice", "text": "hello",
-				"replyTo": map[string]any{
-					"msgId": testutil.MessageID.String(), "userId": otherID.String(),
-					"userName": "bob", "text": "original",
+				"msg_id": testutil.MessageID.String(), "user_id": userID.String(), "user_name": "alice", "text": "hello",
+				"reply_to": map[string]any{
+					"msg_id": testutil.MessageID.String(), "user_id": otherID.String(),
+					"user_name": "bob", "text": "original",
 				},
 			},
 		},
@@ -69,40 +69,40 @@ func TestEventPayloadJSONContract(t *testing.T) {
 				ForwardedFrom: &event.ForwardedFromMsgEvent{UserID: otherID, UserName: "bob"},
 			},
 			want: map[string]any{
-				"msgId": testutil.MessageID.String(), "userId": userID.String(), "userName": "alice", "text": "hello",
-				"forwardedFrom": map[string]any{
-					"userId": otherID.String(), "userName": "bob",
+				"msg_id": testutil.MessageID.String(), "user_id": userID.String(), "user_name": "alice", "text": "hello",
+				"forwarded_from": map[string]any{
+					"user_id": otherID.String(), "user_name": "bob",
 				},
 			},
 		},
 		{
 			name:    "update message",
 			payload: event.UpdateMsgEvent{MsgID: testutil.MessageID, Text: "edited"},
-			want:    map[string]any{"msgId": testutil.MessageID.String(), "text": "edited"},
+			want:    map[string]any{"msg_id": testutil.MessageID.String(), "text": "edited"},
 		},
 		{
 			name:    "delete message",
 			payload: event.DeleteMsgEvent{MsgID: testutil.MessageID},
-			want:    map[string]any{"msgId": testutil.MessageID.String()},
+			want:    map[string]any{"msg_id": testutil.MessageID.String()},
 		},
 		{
 			name: "create user",
-			payload: event.CreateUserEvent{
+			payload: event.CreateChatUserEvent{
 				UserID: userID, UserName: "alice", NewUserID: otherID, NewUserName: "bob",
 			},
 			want: map[string]any{
-				"userId": userID.String(), "userName": "alice",
-				"newUserId": otherID.String(), "newUserName": "bob",
+				"user_id": userID.String(), "user_name": "alice",
+				"new_user_id": otherID.String(), "new_user_name": "bob",
 			},
 		},
 		{
 			name: "delete user",
-			payload: event.DeleteUserEvent{
+			payload: event.DeleteChatUserEvent{
 				UserID: userID, UserName: "alice", DeletedUserID: otherID, DeletedUserName: "bob",
 			},
 			want: map[string]any{
-				"userId": userID.String(), "userName": "alice",
-				"deletedUserId": otherID.String(), "deletedUserName": "bob",
+				"user_id": userID.String(), "user_name": "alice",
+				"deleted_user_id": otherID.String(), "deleted_user_name": "bob",
 			},
 		},
 		{
@@ -118,7 +118,7 @@ func TestEventPayloadJSONContract(t *testing.T) {
 		{
 			name:    "delete chat",
 			payload: event.DeleteChatEvent{UserID: userID, UserName: "alice"},
-			want:    map[string]any{"userId": userID.String(), "userName": "alice"},
+			want:    map[string]any{"user_id": userID.String(), "user_name": "alice"},
 		},
 	}
 
@@ -146,15 +146,15 @@ func TestEventWrapperJSONContract(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &got))
 
 	require.Equal(t, string(event.DeleteMsg), got["type"])
-	require.Equal(t, chatID.String(), got["chatId"])
+	require.Equal(t, chatID.String(), got["chat_id"])
 
 	payloadMap, ok := got["payload"].(map[string]any)
 	require.True(t, ok, "payload = %T, want object", got["payload"])
-	require.Equal(t, testutil.MessageID.String(), payloadMap["msgId"])
+	require.Equal(t, testutil.MessageID.String(), payloadMap["msg_id"])
 }
 
 func TestEventUnmarshalKeepsOpaquePayload(t *testing.T) {
-	raw := `{"type":"UPDATE_MESSAGE","chatId":"` + testutil.ChatID.String() + `","payload":{"msgId":"` + testutil.MessageID.String() + `"}}`
+	raw := `{"type":"UPDATE_MESSAGE","chat_id":"` + testutil.ChatID.String() + `","payload":{"msg_id":"` + testutil.MessageID.String() + `"}}`
 
 	var e event.Event
 	require.NoError(t, json.Unmarshal([]byte(raw), &e))

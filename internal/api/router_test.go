@@ -12,8 +12,8 @@ import (
 
 	apihandler "github.com/kkonst40/chat-service/internal/api/handler"
 	chathandler "github.com/kkonst40/chat-service/internal/api/handler/chat"
+	chatuserhandler "github.com/kkonst40/chat-service/internal/api/handler/chatuser"
 	messagehandler "github.com/kkonst40/chat-service/internal/api/handler/message"
-	userhandler "github.com/kkonst40/chat-service/internal/api/handler/user"
 	wshandler "github.com/kkonst40/chat-service/internal/api/handler/ws"
 	"github.com/kkonst40/chat-service/internal/api/limit/conntracker"
 	"github.com/kkonst40/chat-service/internal/api/limit/ratelimiter"
@@ -72,21 +72,21 @@ func (routerMessageService) DeleteMessage(context.Context, uuid.UUID, uuid.UUID)
 	return nil
 }
 
-type routerUserService struct{}
+type routerChatUserService struct{}
 
-func (routerUserService) GetChatUsers(context.Context, uuid.UUID, uuid.UUID) ([]model.User, error) {
-	return []model.User{}, nil
+func (routerChatUserService) GetChatUsers(context.Context, uuid.UUID, uuid.UUID) ([]model.ChatUser, error) {
+	return []model.ChatUser{}, nil
 }
 
-func (routerUserService) AddChatUsers(context.Context, uuid.UUID, []string, uuid.UUID) error {
+func (routerChatUserService) AddChatUsers(context.Context, uuid.UUID, []string, uuid.UUID) error {
 	return nil
 }
 
-func (routerUserService) UpdateUserRole(context.Context, uuid.UUID, uuid.UUID, model.Role, uuid.UUID) error {
+func (routerChatUserService) UpdateChatUserRole(context.Context, uuid.UUID, uuid.UUID, model.Role, uuid.UUID) error {
 	return nil
 }
 
-func (routerUserService) DeleteChatUser(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {
+func (routerChatUserService) DeleteChatUser(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {
 	return nil
 }
 
@@ -122,7 +122,7 @@ func newTestRouter(t *testing.T) (http.Handler, string) {
 	validator := apihandler.NewValidator()
 	chatHandler := chathandler.New(routerChatService{}, validator)
 	messageHandler := messagehandler.New(routerMessageService{}, validator)
-	userHandler := userhandler.New(routerUserService{}, validator)
+	chatUserHandler := chatuserhandler.New(routerChatUserService{}, validator)
 	wsHandler := wshandler.New(hub.NewHub(), conntracker.New(10))
 
 	token := testutil.SignToken(t, testutil.TokenOptions{
@@ -136,7 +136,7 @@ func newTestRouter(t *testing.T) (http.Handler, string) {
 
 	return NewRouter(
 		chatHandler,
-		userHandler,
+		chatUserHandler,
 		messageHandler,
 		wsHandler,
 		auth.NewTokenValidator(cfg),
@@ -170,18 +170,18 @@ func TestRouter_Routes(t *testing.T) {
 		{name: "get chat", method: http.MethodGet, target: "/chats/" + testutil.ChatID.String(), want: http.StatusOK},
 		{
 			name: "create group", method: http.MethodPost, target: "/chats/group",
-			body: `{"name":"team","userNames":["alice"]}`, want: http.StatusCreated,
+			body: `{"name":"team","user_names":["alice"]}`, want: http.StatusCreated,
 		},
 		{
 			name: "create personal", method: http.MethodPost, target: "/chats/personal",
-			body: `{"userName":"alice"}`, want: http.StatusCreated,
+			body: `{"user_name":"alice"}`, want: http.StatusCreated,
 		},
 		{name: "rename chat", method: http.MethodPut, target: "/chats/" + testutil.ChatID.String(), body: `{"name":"new"}`, want: http.StatusNoContent},
 		{name: "delete chat", method: http.MethodDelete, target: "/chats/" + testutil.ChatID.String(), want: http.StatusNoContent},
 		{name: "get users", method: http.MethodGet, target: "/chatusers/" + testutil.ChatID.String(), want: http.StatusOK},
 		{
 			name: "add users", method: http.MethodPost, target: "/chatusers/" + testutil.ChatID.String(),
-			body: `{"userNames":["alice"]}`, want: http.StatusOK,
+			body: `{"user_names":["alice"]}`, want: http.StatusOK,
 		},
 		{
 			name: "update role", method: http.MethodPut,
@@ -200,7 +200,7 @@ func TestRouter_Routes(t *testing.T) {
 		},
 		{
 			name: "forward message", method: http.MethodPost, target: "/chats/" + testutil.ChatID.String() + "/messages/forward",
-			body: `{"messageId":"` + testutil.MessageID.String() + `"}`, want: http.StatusNoContent,
+			body: `{"message_id":"` + testutil.MessageID.String() + `"}`, want: http.StatusNoContent,
 		},
 		{
 			name: "update message", method: http.MethodPut, target: "/messages/" + testutil.MessageID.String(),

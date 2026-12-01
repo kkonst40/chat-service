@@ -3,11 +3,9 @@ package chat
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"uuid"
 
-	"github.com/go-playground/validator/v10"
 	"github.com/kkonst40/chat-service/internal/api/dto"
 	"github.com/kkonst40/chat-service/internal/api/handler"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
@@ -17,7 +15,7 @@ import (
 
 type Handler struct {
 	chatService ChatService
-	validate    *validator.Validate
+	validate    *handler.RequestValidator
 }
 
 type ChatService interface {
@@ -29,7 +27,7 @@ type ChatService interface {
 	DeleteChat(ctx context.Context, chatID uuid.UUID, requesterID uuid.UUID) error
 }
 
-func New(newChatService ChatService, validate *validator.Validate) *Handler {
+func New(newChatService ChatService, validate *handler.RequestValidator) *Handler {
 	return &Handler{
 		chatService: newChatService,
 		validate:    validate,
@@ -82,8 +80,6 @@ func (h *Handler) GetChats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	slog.DebugContext(ctx, "user chats retrieved")
-
 	resp := dto.GetChatsResponse{
 		Chats: make([]dto.GetChatResponse, 0, len(chats)),
 	}
@@ -105,7 +101,7 @@ func (h *Handler) CreateGroupChat(w http.ResponseWriter, r *http.Request) {
 	requesterID := auth.GetUserID(ctx)
 
 	var req dto.CreateGroupChatRequest
-	if err := handler.BindJSON(r, &req, h.validate); err != nil {
+	if err := handler.BindJSON(w, r, &req, h.validate); err != nil {
 		handler.WriteError(ctx, w, handler.HandleValidationErr(err))
 		return
 	}
@@ -116,7 +112,6 @@ func (h *Handler) CreateGroupChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	slog.DebugContext(ctx, "chat created", "chatID", chat.ID)
 	location := fmt.Sprintf("/chats/%s", chat.ID.String())
 
 	w.Header().Set("Location", location)
@@ -128,7 +123,7 @@ func (h *Handler) CreatePersonalChat(w http.ResponseWriter, r *http.Request) {
 	requesterID := auth.GetUserID(ctx)
 
 	var req dto.CreatePersonalChatRequest
-	if err := handler.BindJSON(r, &req, h.validate); err != nil {
+	if err := handler.BindJSON(w, r, &req, h.validate); err != nil {
 		handler.WriteError(ctx, w, handler.HandleValidationErr(err))
 		return
 	}
@@ -139,7 +134,6 @@ func (h *Handler) CreatePersonalChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	slog.DebugContext(ctx, "chat created", "chatID", chat.ID)
 	location := fmt.Sprintf("/chats/%s", chat.ID.String())
 
 	w.Header().Set("Location", location)
@@ -157,7 +151,7 @@ func (h *Handler) UpdateChatName(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req dto.UpdateChatNameRequest
-	if err := handler.BindJSON(r, &req, h.validate); err != nil {
+	if err := handler.BindJSON(w, r, &req, h.validate); err != nil {
 		handler.WriteError(ctx, w, handler.HandleValidationErr(err))
 		return
 	}
@@ -168,7 +162,6 @@ func (h *Handler) UpdateChatName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	slog.DebugContext(ctx, "chat name updated", "chatID", chatID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -187,8 +180,6 @@ func (h *Handler) DeleteChat(w http.ResponseWriter, r *http.Request) {
 		handler.WriteError(ctx, w, err)
 		return
 	}
-
-	slog.DebugContext(ctx, "chat deleted", "chatID", chatID)
 
 	w.WriteHeader(http.StatusNoContent)
 }

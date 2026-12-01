@@ -11,14 +11,14 @@ import (
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
+	"github.com/kkonst40/chat-service/internal/observability/audit"
 	"github.com/kkonst40/chat-service/internal/repository"
-	"github.com/kkonst40/chat-service/internal/service/audit"
 )
 
 type Service struct {
 	messageRepository MessageRepository
 	chatService       ChatService
-	userService       UserService
+	chatUserService   ChatUserService
 	dispatcher        Dispatcher
 	textMaxLength     int
 }
@@ -36,43 +36,43 @@ type Dispatcher interface {
 }
 
 type ChatService interface {
-	ChatExists(ctx context.Context, chatID uuid.UUID) bool
+	ChatExists(ctx context.Context, chatID uuid.UUID) (bool, error)
 }
 
-type UserService interface {
-	GetChatUser(ctx context.Context, chatID uuid.UUID, userID uuid.UUID) (model.User, error)
+type ChatUserService interface {
+	GetChatUser(ctx context.Context, chatID uuid.UUID, userID uuid.UUID) (model.ChatUser, error)
 	GetUserLogins(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]string, error)
 }
 
 func New(
 	messageRepository MessageRepository,
 	chatService ChatService,
-	userService UserService,
+	chatUserService ChatUserService,
 	dispatcher Dispatcher,
 	textMaxLength int,
 ) *Service {
-	service := Service{
+	return &Service{
 		messageRepository: messageRepository,
 		chatService:       chatService,
-		userService:       userService,
+		chatUserService:   chatUserService,
 		dispatcher:        dispatcher,
 		textMaxLength:     textMaxLength,
 	}
-
-	return &service
 }
 
 func (s *Service) GetChatMessages(ctx context.Context, chatID uuid.UUID, from uuid.UUID, count int64, requesterID uuid.UUID) ([]model.Message, error) {
-	slog.DebugContext(ctx, "messageService.GetChatMessages", "chatID", chatID)
-
-	if !s.chatService.ChatExists(ctx, chatID) {
+	exists, err := s.chatService.ChatExists(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
 		return nil, fmt.Errorf(
 			"%w: chat %v",
 			errs.ErrChatNotFound,
 			chatID,
 		)
 	}
-	if _, err := s.userService.GetChatUser(ctx, chatID, requesterID); err != nil {
+	if _, err := s.chatUserService.GetChatUser(ctx, chatID, requesterID); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			// Do not reveal whether the chat exists to a non-member.
 			return nil, fmt.Errorf("%w: chat %v", errs.ErrChatNotFound, chatID)
@@ -84,7 +84,7 @@ func (s *Service) GetChatMessages(ctx context.Context, chatID uuid.UUID, from uu
 	if err != nil {
 		return nil, fmt.Errorf("get chat %v messages: %w", chatID, err)
 	}
-	slog.DebugContext(ctx, "messages retrieved")
+	slog.DebugContext(ctx, "messages_fetched", "chat_id", chatID, "count", len(messages))
 
 	userIDs := make([]uuid.UUID, 0, len(messages)*2)
 	for i := range messages {
@@ -97,7 +97,7 @@ func (s *Service) GetChatMessages(ctx context.Context, chatID uuid.UUID, from uu
 		}
 	}
 
-	logins, err := s.userService.GetUserLogins(ctx, userIDs)
+	logins, err := s.chatUserService.GetUserLogins(ctx, userIDs)
 	if err != nil {
 		return nil, fmt.Errorf("get user logins: %w", err)
 	}
@@ -116,8 +116,6 @@ func (s *Service) GetChatMessages(ctx context.Context, chatID uuid.UUID, from uu
 }
 
 func (s *Service) CreateMessage(ctx context.Context, userID, chatID uuid.UUID, text string, replyToMessageID *uuid.UUID) (*model.Message, error) {
-	slog.DebugContext(ctx, "messageService.CreateMessage", "chatID", chatID)
-
 	if err := s.ensureChatMember(ctx, chatID, userID); err != nil {
 		return nil, err
 	}
@@ -162,7 +160,7 @@ func (s *Service) CreateMessage(ctx context.Context, userID, chatID uuid.UUID, t
 
 		return nil, fmt.Errorf("create message: %w", err)
 	}
-	slog.DebugContext(ctx, "message created")
+	slog.DebugContext(ctx, "message_created", "message_id", msg.ID, "chat_id", chatID)
 
 	if err := s.publishCreateMessage(ctx, msg); err != nil {
 		return nil, err
@@ -172,8 +170,6 @@ func (s *Service) CreateMessage(ctx context.Context, userID, chatID uuid.UUID, t
 }
 
 func (s *Service) ForwardMessage(ctx context.Context, requesterID, targetChatID, sourceMessageID uuid.UUID) (*model.Message, error) {
-	slog.DebugContext(ctx, "messageService.ForwardMessage", "targetChatID", targetChatID, "sourceMessageID", sourceMessageID)
-
 	if err := s.ensureChatMember(ctx, targetChatID, requesterID); err != nil {
 		return nil, err
 	}
@@ -186,7 +182,7 @@ func (s *Service) ForwardMessage(ctx context.Context, requesterID, targetChatID,
 		return nil, fmt.Errorf("get source message %v: %w", sourceMessageID, err)
 	}
 
-	if _, err := s.userService.GetChatUser(ctx, source.ChatID, requesterID); err != nil {
+	if _, err := s.chatUserService.GetChatUser(ctx, source.ChatID, requesterID); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			// Do not reveal messages from chats the requester cannot access.
 			return nil, fmt.Errorf("%w: ID %v", errs.ErrMsgNotFound, sourceMessageID)
@@ -199,7 +195,7 @@ func (s *Service) ForwardMessage(ctx context.Context, requesterID, targetChatID,
 		forwardedFromUserID = source.ForwardedFrom.UserID
 	}
 
-	nameMap, err := s.userService.GetUserLogins(ctx, []uuid.UUID{forwardedFromUserID})
+	nameMap, err := s.chatUserService.GetUserLogins(ctx, []uuid.UUID{forwardedFromUserID})
 	if err != nil {
 		return nil, fmt.Errorf("get forwarded author login: %w", err)
 	}
@@ -227,7 +223,7 @@ func (s *Service) ForwardMessage(ctx context.Context, requesterID, targetChatID,
 
 		return nil, fmt.Errorf("create forwarded message: %w", err)
 	}
-	slog.DebugContext(ctx, "message forwarded")
+	slog.DebugContext(ctx, "message_forwarded", "message_id", msg.ID, "target_chat_id", targetChatID)
 
 	if err := s.publishCreateMessage(ctx, msg); err != nil {
 		return nil, err
@@ -237,11 +233,15 @@ func (s *Service) ForwardMessage(ctx context.Context, requesterID, targetChatID,
 }
 
 func (s *Service) ensureChatMember(ctx context.Context, chatID, userID uuid.UUID) error {
-	if !s.chatService.ChatExists(ctx, chatID) {
+	exists, err := s.chatService.ChatExists(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if !exists {
 		return fmt.Errorf("%w: chat %v", errs.ErrChatNotFound, chatID)
 	}
 
-	if _, err := s.userService.GetChatUser(ctx, chatID, userID); err != nil {
+	if _, err := s.chatUserService.GetChatUser(ctx, chatID, userID); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			// Do not reveal whether the chat exists to a non-member.
 			return fmt.Errorf("%w: chat %v", errs.ErrChatNotFound, chatID)
@@ -258,7 +258,7 @@ func (s *Service) publishCreateMessage(ctx context.Context, msg *model.Message) 
 		userIDs = append(userIDs, msg.ReplyTo.UserID)
 	}
 
-	nameMap, err := s.userService.GetUserLogins(ctx, userIDs)
+	nameMap, err := s.chatUserService.GetUserLogins(ctx, userIDs)
 	if err != nil {
 		return fmt.Errorf("get user logins: %w", err)
 	}
@@ -299,8 +299,6 @@ func (s *Service) publishCreateMessage(ctx context.Context, msg *model.Message) 
 }
 
 func (s *Service) UpdateMessage(ctx context.Context, msgID uuid.UUID, text string, requesterID uuid.UUID) error {
-	slog.DebugContext(ctx, "messageService.UpdateMessage", "msgID", msgID)
-
 	msg, err := s.messageRepository.GetMessage(ctx, msgID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -340,7 +338,7 @@ func (s *Service) UpdateMessage(ctx context.Context, msgID uuid.UUID, text strin
 		}
 		return fmt.Errorf("update message %v: %w", msgID, err)
 	}
-	slog.DebugContext(ctx, "message updated")
+	slog.DebugContext(ctx, "message_updated", "message_id", msgID)
 
 	s.dispatcher.Publish(event.Event{
 		Type:   event.UpdateMsg,
@@ -355,8 +353,6 @@ func (s *Service) UpdateMessage(ctx context.Context, msgID uuid.UUID, text strin
 }
 
 func (s *Service) DeleteMessage(ctx context.Context, msgID uuid.UUID, requesterID uuid.UUID) error {
-	slog.DebugContext(ctx, "messageService.DeleteMessage", "msgID", msgID)
-
 	msg, err := s.messageRepository.GetMessage(ctx, msgID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -370,12 +366,12 @@ func (s *Service) DeleteMessage(ctx context.Context, msgID uuid.UUID, requesterI
 		if err != nil {
 			return fmt.Errorf("delete message %v: %w", msgID, err)
 		}
-		slog.DebugContext(ctx, "message deleted")
+		slog.DebugContext(ctx, "message_deleted", "message_id", msgID)
 
 		return nil
 	}
 
-	requester, err := s.userService.GetChatUser(ctx, msg.ChatID, requesterID)
+	requester, err := s.chatUserService.GetChatUser(ctx, msg.ChatID, requesterID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			// Do not reveal whether the chat exists to a non-member.
@@ -384,7 +380,7 @@ func (s *Service) DeleteMessage(ctx context.Context, msgID uuid.UUID, requesterI
 		return fmt.Errorf("get requester %v to delete message: %w", requesterID, err)
 	}
 
-	sender, err := s.userService.GetChatUser(ctx, msg.ChatID, msg.UserID)
+	sender, err := s.chatUserService.GetChatUser(ctx, msg.ChatID, msg.UserID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return fmt.Errorf("%w: user ID %v", errs.ErrUserNotFound, msg.UserID)
@@ -392,7 +388,7 @@ func (s *Service) DeleteMessage(ctx context.Context, msgID uuid.UUID, requesterI
 		return fmt.Errorf("get user %v to delete his message: %w", msg.UserID, err)
 	}
 
-	if model.UserPriority[requester.Role] <= model.UserPriority[sender.Role] {
+	if model.RolePriority[requester.Role] <= model.RolePriority[sender.Role] {
 		return fmt.Errorf(
 			"%w: user %v has no permission to delete message %v",
 			errs.ErrForbidden,
@@ -405,15 +401,15 @@ func (s *Service) DeleteMessage(ctx context.Context, msgID uuid.UUID, requesterI
 	if err != nil {
 		return fmt.Errorf("delete message %v: %w", msgID, err)
 	}
-	slog.DebugContext(ctx, "message deleted")
+	slog.DebugContext(ctx, "message_deleted", "message_id", msgID)
 
 	audit.Success(
 		ctx,
 		"chat.message.deleted",
-		"actor_id", requesterID,
-		"chat_id", msg.ChatID,
-		"target_id", msgID,
-		"message_id", msgID,
+		slog.Any("actor_id", requesterID),
+		slog.Any("chat_id", msg.ChatID),
+		slog.Any("target_id", msgID),
+		slog.Any("message_id", msgID),
 	)
 
 	s.dispatcher.Publish(event.Event{

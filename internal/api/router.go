@@ -5,8 +5,8 @@ import (
 	"time"
 
 	chathandler "github.com/kkonst40/chat-service/internal/api/handler/chat"
+	chatuserhandler "github.com/kkonst40/chat-service/internal/api/handler/chatuser"
 	messagehandler "github.com/kkonst40/chat-service/internal/api/handler/message"
-	userhandler "github.com/kkonst40/chat-service/internal/api/handler/user"
 	wshandler "github.com/kkonst40/chat-service/internal/api/handler/ws"
 	"github.com/kkonst40/chat-service/internal/api/limit/ratelimiter"
 	"github.com/kkonst40/chat-service/internal/api/middleware"
@@ -16,7 +16,7 @@ import (
 
 func NewRouter(
 	chatHandler *chathandler.Handler,
-	userHandler *userhandler.Handler,
+	chatUserHandler *chatuserhandler.Handler,
 	messageHandler *messagehandler.Handler,
 	wsHandler *wshandler.Handler,
 	tokenValidator *auth.TokenValidator,
@@ -32,10 +32,10 @@ func NewRouter(
 	router.HandleFunc("PUT /chats/{chatId}", chatHandler.UpdateChatName)
 	router.HandleFunc("DELETE /chats/{chatId}", chatHandler.DeleteChat)
 
-	router.HandleFunc("GET /chatusers/{chatId}", userHandler.GetChatUsers)
-	router.HandleFunc("POST /chatusers/{chatId}", userHandler.AddChatUsers)
-	router.HandleFunc("PUT /chatusers/{chatId}/{userId}", userHandler.UpdateChatUserRole)
-	router.HandleFunc("DELETE /chatusers/{chatId}/{userId}", userHandler.DeleteChatUser)
+	router.HandleFunc("GET /chatusers/{chatId}", chatUserHandler.GetChatUsers)
+	router.HandleFunc("POST /chatusers/{chatId}", chatUserHandler.AddChatUsers)
+	router.HandleFunc("PUT /chatusers/{chatId}/{userId}", chatUserHandler.UpdateChatUserRole)
+	router.HandleFunc("DELETE /chatusers/{chatId}/{userId}", chatUserHandler.DeleteChatUser)
 
 	router.HandleFunc("GET /chats/{chatId}/messages", messageHandler.GetChatMessages)
 	router.HandleFunc("POST /chats/{chatId}/messages", messageHandler.CreateMessage)
@@ -44,16 +44,16 @@ func NewRouter(
 	router.HandleFunc("DELETE /messages/{msgId}", messageHandler.DeleteMessage)
 
 	httpStack := middleware.CreateStack(
-		middleware.Recovery,
 		middleware.Logger,
+		middleware.Recovery,
 		middleware.LimitRate(rateLimiter),
 		middleware.Timeout(time.Duration(cfg.RequestTimeoutSeconds)*time.Second),
 		middleware.Auth(tokenValidator, cfg.JWT.CookieName),
 	)
 
 	wsStack := middleware.CreateStack(
-		middleware.Recovery,
 		middleware.Logger,
+		middleware.Recovery,
 		middleware.LimitRate(rateLimiter),
 		middleware.Auth(tokenValidator, cfg.JWT.CookieName),
 	)

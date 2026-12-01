@@ -14,8 +14,8 @@ import (
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
+	"github.com/kkonst40/chat-service/internal/observability/logger"
 	"github.com/kkonst40/chat-service/internal/repository"
-	"github.com/kkonst40/chat-service/internal/service/logger"
 )
 
 type fakeChatRepository struct {
@@ -81,42 +81,42 @@ func (r *fakeChatRepository) ChatExists(_ context.Context, chatID uuid.UUID) (bo
 	return ok, nil
 }
 
-type fakeUserService struct {
-	users   map[uuid.UUID]map[uuid.UUID]model.User
+type fakeChatUserService struct {
+	users   map[uuid.UUID]map[uuid.UUID]model.ChatUser
 	logins  map[uuid.UUID]string
 	userIDs map[string]uuid.UUID
 }
 
-func newFakeUserService() *fakeUserService {
-	return &fakeUserService{
-		users:   make(map[uuid.UUID]map[uuid.UUID]model.User),
+func newFakeChatUserService() *fakeChatUserService {
+	return &fakeChatUserService{
+		users:   make(map[uuid.UUID]map[uuid.UUID]model.ChatUser),
 		logins:  make(map[uuid.UUID]string),
 		userIDs: make(map[string]uuid.UUID),
 	}
 }
 
-func (s *fakeUserService) addUser(user model.User) {
+func (s *fakeChatUserService) addChatUser(user model.ChatUser) {
 	if _, ok := s.users[user.ChatID]; !ok {
-		s.users[user.ChatID] = make(map[uuid.UUID]model.User)
+		s.users[user.ChatID] = make(map[uuid.UUID]model.ChatUser)
 	}
 	s.users[user.ChatID][user.ID] = user
 }
 
-func (s *fakeUserService) GetChatUser(_ context.Context, chatID, userID uuid.UUID) (model.User, error) {
+func (s *fakeChatUserService) GetChatUser(_ context.Context, chatID, userID uuid.UUID) (model.ChatUser, error) {
 	chatUsers, ok := s.users[chatID]
 	if !ok {
-		return model.User{}, repository.ErrNotFound
+		return model.ChatUser{}, repository.ErrNotFound
 	}
 
 	user, ok := chatUsers[userID]
 	if !ok {
-		return model.User{}, repository.ErrNotFound
+		return model.ChatUser{}, repository.ErrNotFound
 	}
 
 	return user, nil
 }
 
-func (s *fakeUserService) GetChatUserIDs(_ context.Context, chatID uuid.UUID) ([]uuid.UUID, error) {
+func (s *fakeChatUserService) GetChatUserIDs(_ context.Context, chatID uuid.UUID) ([]uuid.UUID, error) {
 	ids := make([]uuid.UUID, 0, len(s.users[chatID]))
 	for userID := range s.users[chatID] {
 		ids = append(ids, userID)
@@ -125,19 +125,19 @@ func (s *fakeUserService) GetChatUserIDs(_ context.Context, chatID uuid.UUID) ([
 	return ids, nil
 }
 
-func (s *fakeUserService) GetUserIDs(context.Context, []string) (map[string]uuid.UUID, error) {
+func (s *fakeChatUserService) GetUserIDs(context.Context, []string) (map[string]uuid.UUID, error) {
 	return s.userIDs, nil
 }
 
-func (s *fakeUserService) GetUserLogins(context.Context, []uuid.UUID) (map[uuid.UUID]string, error) {
+func (s *fakeChatUserService) GetUserLogins(context.Context, []uuid.UUID) (map[uuid.UUID]string, error) {
 	return s.logins, nil
 }
 
-func (s *fakeUserService) GetPersonalChatsInterlocutors(context.Context, uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
+func (s *fakeChatUserService) GetPersonalChatsInterlocutors(context.Context, uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
 	return map[uuid.UUID]uuid.UUID{}, nil
 }
 
-func (s *fakeUserService) AddChatUsers(context.Context, uuid.UUID, []string, uuid.UUID) error {
+func (s *fakeChatUserService) AddChatUsers(context.Context, uuid.UUID, []string, uuid.UUID) error {
 	return nil
 }
 
@@ -163,7 +163,7 @@ func captureAuditLogger(t *testing.T) *bytes.Buffer {
 	t.Helper()
 
 	var buf bytes.Buffer
-	log, err := logger.New("prod", &buf)
+	log, err := logger.New("prod", "", &buf)
 	require.NoError(t, err)
 
 	previous := slog.Default()
@@ -203,9 +203,9 @@ func TestChatMutationsEmitAuditEvents(t *testing.T) {
 	t.Run("create group chat", func(t *testing.T) {
 		buf := captureAuditLogger(t)
 		repo := newFakeChatRepository()
-		userService := newFakeUserService()
-		userService.userIDs["alice"] = memberID
-		service := New(repo, userService, &fakeDispatcher{})
+		chatUserService := newFakeChatUserService()
+		chatUserService.userIDs["alice"] = memberID
+		service := New(repo, chatUserService, &fakeDispatcher{})
 
 		ctx := logger.ContextWithRequestID(context.Background(), requestID)
 		_, err := service.CreateGroupChat(ctx, "secret group name", []string{"alice"}, requesterID)
@@ -225,9 +225,9 @@ func TestChatMutationsEmitAuditEvents(t *testing.T) {
 	t.Run("create personal chat", func(t *testing.T) {
 		buf := captureAuditLogger(t)
 		repo := newFakeChatRepository()
-		userService := newFakeUserService()
-		userService.userIDs["alice"] = memberID
-		service := New(repo, userService, &fakeDispatcher{})
+		chatUserService := newFakeChatUserService()
+		chatUserService.userIDs["alice"] = memberID
+		service := New(repo, chatUserService, &fakeDispatcher{})
 
 		_, err := service.CreatePersonalChat(context.Background(), requesterID, "alice")
 		require.NoError(t, err)
@@ -242,9 +242,9 @@ func TestChatMutationsEmitAuditEvents(t *testing.T) {
 	t.Run("rename and delete chat", func(t *testing.T) {
 		buf := captureAuditLogger(t)
 		repo := newFakeChatRepository(model.Chat{ID: chatID, IsGroup: true})
-		userService := newFakeUserService()
-		userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Owner})
-		service := New(repo, userService, &fakeDispatcher{})
+		chatUserService := newFakeChatUserService()
+		chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: chatID, Role: model.Owner})
+		service := New(repo, chatUserService, &fakeDispatcher{})
 
 		require.NoError(t, service.UpdateChatName(context.Background(), chatID, "new secret name", requesterID))
 		require.NoError(t, service.DeleteChat(context.Background(), chatID, requesterID))
@@ -264,10 +264,10 @@ func TestChatAuditIsWrittenBeforeDispatcherPanic(t *testing.T) {
 	buf := captureAuditLogger(t)
 
 	repo := newFakeChatRepository(model.Chat{ID: chatID, IsGroup: true})
-	userService := newFakeUserService()
-	userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Admin})
+	chatUserService := newFakeChatUserService()
+	chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: chatID, Role: model.Admin})
 	dispatcher := &fakeDispatcher{panicOnPublish: true}
-	service := New(repo, userService, dispatcher)
+	service := New(repo, chatUserService, dispatcher)
 
 	require.Panics(t, func() {
 		_ = service.UpdateChatName(context.Background(), chatID, "secret chat name", requesterID)
@@ -305,11 +305,11 @@ func TestUpdateChatNameAccess(t *testing.T) {
 				chats = append(chats, model.Chat{ID: chatID, IsGroup: true})
 			}
 			repo := newFakeChatRepository(chats...)
-			userService := newFakeUserService()
+			chatUserService := newFakeChatUserService()
 			if tt.isMember {
-				userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: tt.role})
+				chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: chatID, Role: tt.role})
 			}
-			service := New(repo, userService, &fakeDispatcher{})
+			service := New(repo, chatUserService, &fakeDispatcher{})
 
 			err := service.UpdateChatName(context.Background(), chatID, "new name", requesterID)
 
@@ -353,13 +353,13 @@ func TestDeleteChatAccess(t *testing.T) {
 				chats = append(chats, model.Chat{ID: chatID, IsGroup: true})
 			}
 			repo := newFakeChatRepository(chats...)
-			userService := newFakeUserService()
+			chatUserService := newFakeChatUserService()
 			if tt.isMember {
-				userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: tt.role})
-				userService.addUser(model.User{ID: otherID, ChatID: chatID, Role: model.Common})
+				chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: chatID, Role: tt.role})
+				chatUserService.addChatUser(model.ChatUser{ID: otherID, ChatID: chatID, Role: model.Common})
 			}
 			dispatcher := &fakeDispatcher{}
-			service := New(repo, userService, dispatcher)
+			service := New(repo, chatUserService, dispatcher)
 
 			err := service.DeleteChat(context.Background(), chatID, requesterID)
 

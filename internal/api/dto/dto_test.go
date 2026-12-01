@@ -25,7 +25,7 @@ func TestChatResponseJSONTags(t *testing.T) {
 
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(data, &got))
-	for _, key := range []string{"id", "name", "isGroup", "lastMessageAt"} {
+	for _, key := range []string{"id", "name", "is_group", "last_message_at"} {
 		require.Contains(t, got, key)
 	}
 }
@@ -59,13 +59,13 @@ func TestMessageResponseJSONTags(t *testing.T) {
 
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(data, &got))
-	for _, key := range []string{"id", "userId", "userName", "chatId", "text", "createdAt", "replyTo", "forwardedFrom"} {
+	for _, key := range []string{"id", "user_id", "user_name", "chat_id", "text", "created_at", "reply_to", "forwarded_from"} {
 		require.Contains(t, got, key)
 	}
 }
 
 func TestCreateMessageRequestReplyTo(t *testing.T) {
-	raw := `{"text":"hello","replyToMessageId":"` + testutil.MessageID.String() + `"}`
+	raw := `{"text":"hello","reply_to_message_id":"` + testutil.MessageID.String() + `"}`
 
 	var req dto.CreateMessageRequest
 	require.NoError(t, json.Unmarshal([]byte(raw), &req))
@@ -74,7 +74,7 @@ func TestCreateMessageRequestReplyTo(t *testing.T) {
 }
 
 func TestForwardMessageRequest(t *testing.T) {
-	raw := `{"messageId":"` + testutil.MessageID.String() + `"}`
+	raw := `{"message_id":"` + testutil.MessageID.String() + `"}`
 
 	var req dto.ForwardMessageRequest
 	require.NoError(t, json.Unmarshal([]byte(raw), &req))
@@ -154,8 +154,8 @@ func TestRequestValidation(t *testing.T) {
 	}
 }
 
-func TestUserResponseJSONTags(t *testing.T) {
-	data, err := json.Marshal(dto.GetUserResponse{
+func TestChatUserResponseJSONTags(t *testing.T) {
+	data, err := json.Marshal(dto.GetChatUserResponse{
 		ID:     testutil.UserID,
 		ChatID: testutil.ChatID,
 		Role:   string(model.Owner),
@@ -165,5 +165,5 @@ func TestUserResponseJSONTags(t *testing.T) {
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(data, &got))
 	require.Equal(t, "owner", got["role"])
-	require.Equal(t, testutil.ChatID.String(), got["chatId"])
+	require.Equal(t, testutil.ChatID.String(), got["chat_id"])
 }

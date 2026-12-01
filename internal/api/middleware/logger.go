@@ -9,7 +9,7 @@ import (
 	"uuid"
 
 	"github.com/kkonst40/chat-service/internal/api/requestinfo"
-	"github.com/kkonst40/chat-service/internal/service/logger"
+	"github.com/kkonst40/chat-service/internal/observability/logger"
 )
 
 func Logger(next http.Handler) http.Handler {
@@ -29,16 +29,11 @@ func Logger(next http.Handler) http.Handler {
 		recorder := &statusRecorder{ResponseWriter: w}
 
 		defer func() {
-			if recovered := recover(); recovered != nil {
-				info.SetError("panic", fmt.Errorf("panic recovered: %v", recovered))
-				writeAccessLog(ctx, r, recorder, info, start, http.StatusInternalServerError)
-				panic(recovered)
-			}
-
 			status := recorder.Status()
 			if status == 0 {
 				status = http.StatusOK
 			}
+
 			writeAccessLog(ctx, r, recorder, info, start, status)
 		}()
 
@@ -62,9 +57,8 @@ func writeAccessLog(
 	attrs := []slog.Attr{
 		slog.String("method", r.Method),
 		slog.String("route", route),
-		slog.String("path", r.URL.Path),
 		slog.Int("status", status),
-		slog.Int64("duration_ms", time.Since(start).Milliseconds()),
+		slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
 		slog.Int("bytes", recorder.Bytes()),
 	}
 
@@ -81,7 +75,9 @@ func writeAccessLog(
 		errorType := "unknown"
 		if err != nil {
 			errorType = fmt.Sprintf("%T", err)
+			attrs = append(attrs, slog.String("error", err.Error()))
 		}
+
 		attrs = append(attrs, slog.String("error_type", errorType))
 	}
 
@@ -100,9 +96,7 @@ func accessLevel(status int) slog.Level {
 	switch {
 	case status >= http.StatusInternalServerError:
 		return slog.LevelError
-	case status == http.StatusUnauthorized ||
-		status == http.StatusForbidden ||
-		status == http.StatusTooManyRequests:
+	case status == http.StatusTooManyRequests:
 		return slog.LevelWarn
 	default:
 		return slog.LevelInfo

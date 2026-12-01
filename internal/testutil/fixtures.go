@@ -10,8 +10,8 @@ import (
 
 var FixtureTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-func NewUser(id, chatID uuid.UUID, role model.Role) model.User {
-	return model.User{ID: id, ChatID: chatID, Role: role}
+func NewChatUser(id, chatID uuid.UUID, role model.Role) model.ChatUser {
+	return model.ChatUser{ID: id, ChatID: chatID, Role: role}
 }
 
 func NewChat(id uuid.UUID, name string, isGroup bool) model.Chat {

@@ -14,8 +14,8 @@ import (
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/domain/event"
 	"github.com/kkonst40/chat-service/internal/domain/model"
+	"github.com/kkonst40/chat-service/internal/observability/logger"
 	"github.com/kkonst40/chat-service/internal/repository"
-	"github.com/kkonst40/chat-service/internal/service/logger"
 )
 
 type fakeMessageRepository struct {
@@ -90,46 +90,47 @@ func (r *fakeMessageRepository) DeleteMessage(_ context.Context, msgID uuid.UUID
 
 type fakeChatService struct {
 	exists bool
+	err    error
 }
 
-func (s *fakeChatService) ChatExists(context.Context, uuid.UUID) bool {
-	return s.exists
+func (s *fakeChatService) ChatExists(context.Context, uuid.UUID) (bool, error) {
+	return s.exists, s.err
 }
 
-type fakeUserService struct {
-	users  map[uuid.UUID]map[uuid.UUID]model.User
+type fakeChatUserService struct {
+	users  map[uuid.UUID]map[uuid.UUID]model.ChatUser
 	logins map[uuid.UUID]string
 }
 
-func newFakeUserService() *fakeUserService {
-	return &fakeUserService{
-		users:  make(map[uuid.UUID]map[uuid.UUID]model.User),
+func newFakeChatUserService() *fakeChatUserService {
+	return &fakeChatUserService{
+		users:  make(map[uuid.UUID]map[uuid.UUID]model.ChatUser),
 		logins: make(map[uuid.UUID]string),
 	}
 }
 
-func (s *fakeUserService) addUser(user model.User) {
+func (s *fakeChatUserService) addChatUser(user model.ChatUser) {
 	if _, ok := s.users[user.ChatID]; !ok {
-		s.users[user.ChatID] = make(map[uuid.UUID]model.User)
+		s.users[user.ChatID] = make(map[uuid.UUID]model.ChatUser)
 	}
 	s.users[user.ChatID][user.ID] = user
 }
 
-func (s *fakeUserService) GetChatUser(_ context.Context, chatID, userID uuid.UUID) (model.User, error) {
+func (s *fakeChatUserService) GetChatUser(_ context.Context, chatID, userID uuid.UUID) (model.ChatUser, error) {
 	chatUsers, ok := s.users[chatID]
 	if !ok {
-		return model.User{}, repository.ErrNotFound
+		return model.ChatUser{}, repository.ErrNotFound
 	}
 
 	user, ok := chatUsers[userID]
 	if !ok {
-		return model.User{}, repository.ErrNotFound
+		return model.ChatUser{}, repository.ErrNotFound
 	}
 
 	return user, nil
 }
 
-func (s *fakeUserService) GetUserLogins(context.Context, []uuid.UUID) (map[uuid.UUID]string, error) {
+func (s *fakeChatUserService) GetUserLogins(context.Context, []uuid.UUID) (map[uuid.UUID]string, error) {
 	return s.logins, nil
 }
 
@@ -155,7 +156,7 @@ func captureMessageAuditLogger(t *testing.T) *bytes.Buffer {
 	t.Helper()
 
 	var buf bytes.Buffer
-	log, err := logger.New("prod", &buf)
+	log, err := logger.New("prod", "", &buf)
 	require.NoError(t, err)
 
 	previous := slog.Default()
@@ -201,10 +202,10 @@ func TestMessageModerationDeletionEmitsAuditEvent(t *testing.T) {
 			ChatID: chatID,
 			Text:   "hello private text",
 		})
-		userService := newFakeUserService()
-		userService.addUser(model.User{ID: authorID, ChatID: chatID, Role: model.Common})
-		userService.addUser(model.User{ID: moderatorID, ChatID: chatID, Role: model.Admin})
-		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+		chatUserService := newFakeChatUserService()
+		chatUserService.addChatUser(model.ChatUser{ID: authorID, ChatID: chatID, Role: model.Common})
+		chatUserService.addChatUser(model.ChatUser{ID: moderatorID, ChatID: chatID, Role: model.Admin})
+		service := New(repo, &fakeChatService{exists: true}, chatUserService, &fakeDispatcher{}, 4096)
 
 		ctx := logger.ContextWithRequestID(context.Background(), requestID)
 		require.NoError(t, service.DeleteMessage(ctx, msgID, moderatorID))
@@ -228,9 +229,9 @@ func TestMessageModerationDeletionEmitsAuditEvent(t *testing.T) {
 			ChatID: chatID,
 			Text:   "hello private text",
 		})
-		userService := newFakeUserService()
-		userService.addUser(model.User{ID: authorID, ChatID: chatID, Role: model.Common})
-		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+		chatUserService := newFakeChatUserService()
+		chatUserService.addChatUser(model.ChatUser{ID: authorID, ChatID: chatID, Role: model.Common})
+		service := New(repo, &fakeChatService{exists: true}, chatUserService, &fakeDispatcher{}, 4096)
 
 		require.NoError(t, service.DeleteMessage(context.Background(), msgID, authorID))
 		require.Empty(t, messageAuditEntries(t, buf))
@@ -251,11 +252,11 @@ func TestMessageAuditIsWrittenBeforeDispatcherPanic(t *testing.T) {
 		ChatID: chatID,
 		Text:   "private message",
 	})
-	userService := newFakeUserService()
-	userService.addUser(model.User{ID: authorID, ChatID: chatID, Role: model.Common})
-	userService.addUser(model.User{ID: moderatorID, ChatID: chatID, Role: model.Admin})
+	chatUserService := newFakeChatUserService()
+	chatUserService.addChatUser(model.ChatUser{ID: authorID, ChatID: chatID, Role: model.Common})
+	chatUserService.addChatUser(model.ChatUser{ID: moderatorID, ChatID: chatID, Role: model.Admin})
 	dispatcher := &fakeDispatcher{panicOnPublish: true}
-	service := New(repo, &fakeChatService{exists: true}, userService, dispatcher, 4096)
+	service := New(repo, &fakeChatService{exists: true}, chatUserService, dispatcher, 4096)
 
 	require.Panics(t, func() {
 		_ = service.DeleteMessage(context.Background(), msgID, moderatorID)
@@ -273,8 +274,8 @@ func TestGetChatMessagesAccess(t *testing.T) {
 
 	t.Run("missing chat", func(t *testing.T) {
 		repo := newFakeMessageRepository()
-		userService := newFakeUserService()
-		service := New(repo, &fakeChatService{exists: false}, userService, &fakeDispatcher{}, 4096)
+		chatUserService := newFakeChatUserService()
+		service := New(repo, &fakeChatService{exists: false}, chatUserService, &fakeDispatcher{}, 4096)
 
 		_, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil(), 20, requesterID)
 		require.ErrorIs(t, err, errs.ErrChatNotFound)
@@ -283,8 +284,8 @@ func TestGetChatMessagesAccess(t *testing.T) {
 
 	t.Run("non-member", func(t *testing.T) {
 		repo := newFakeMessageRepository()
-		userService := newFakeUserService()
-		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+		chatUserService := newFakeChatUserService()
+		service := New(repo, &fakeChatService{exists: true}, chatUserService, &fakeDispatcher{}, 4096)
 
 		_, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil(), 20, requesterID)
 		require.ErrorIs(t, err, errs.ErrChatNotFound)
@@ -296,10 +297,10 @@ func TestGetChatMessagesAccess(t *testing.T) {
 		repo.page = []model.Message{
 			{ID: uuid.New(), UserID: authorID, ChatID: chatID, Text: "hello"},
 		}
-		userService := newFakeUserService()
-		userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Common})
-		userService.logins[authorID] = "author"
-		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+		chatUserService := newFakeChatUserService()
+		chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: chatID, Role: model.Common})
+		chatUserService.logins[authorID] = "author"
+		service := New(repo, &fakeChatService{exists: true}, chatUserService, &fakeDispatcher{}, 4096)
 
 		messages, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil(), 20, requesterID)
 		require.NoError(t, err)
@@ -325,11 +326,11 @@ func TestGetChatMessagesFillsReplyAuthorName(t *testing.T) {
 			ReplyTo: &model.MessagePreview{ID: replyMsgID, UserID: replyAuthorID, Text: "original"},
 		},
 	}
-	userService := newFakeUserService()
-	userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Common})
-	userService.logins[authorID] = "author"
-	userService.logins[replyAuthorID] = "reply-author"
-	service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+	chatUserService := newFakeChatUserService()
+	chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: chatID, Role: model.Common})
+	chatUserService.logins[authorID] = "author"
+	chatUserService.logins[replyAuthorID] = "reply-author"
+	service := New(repo, &fakeChatService{exists: true}, chatUserService, &fakeDispatcher{}, 4096)
 
 	messages, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil(), 20, requesterID)
 	require.NoError(t, err)
@@ -354,11 +355,11 @@ func TestGetChatMessagesFillsForwardedFromName(t *testing.T) {
 			ForwardedFrom: &model.ForwardedFrom{UserID: originalAuthorID},
 		},
 	}
-	userService := newFakeUserService()
-	userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Common})
-	userService.logins[authorID] = "author"
-	userService.logins[originalAuthorID] = "original-author"
-	service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+	chatUserService := newFakeChatUserService()
+	chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: chatID, Role: model.Common})
+	chatUserService.logins[authorID] = "author"
+	chatUserService.logins[originalAuthorID] = "original-author"
+	service := New(repo, &fakeChatService{exists: true}, chatUserService, &fakeDispatcher{}, 4096)
 
 	messages, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil(), 20, requesterID)
 	require.NoError(t, err)
@@ -367,13 +368,29 @@ func TestGetChatMessagesFillsForwardedFromName(t *testing.T) {
 	require.Equal(t, "original-author", messages[0].ForwardedFrom.UserName)
 }
 
+func TestCreateMessagePropagatesChatExistenceError(t *testing.T) {
+	chatID := uuid.New()
+	requesterID := uuid.New()
+	service := New(
+		newFakeMessageRepository(),
+		&fakeChatService{err: repository.ErrDatabase},
+		newFakeChatUserService(),
+		&fakeDispatcher{},
+		4096,
+	)
+
+	_, err := service.CreateMessage(context.Background(), requesterID, chatID, "hello", nil)
+	require.ErrorIs(t, err, errs.ErrDatabase)
+	require.NotErrorIs(t, err, errs.ErrChatNotFound)
+}
+
 func TestCreateMessageAccess(t *testing.T) {
 	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000310")
 	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000311")
 
 	t.Run("missing chat", func(t *testing.T) {
 		repo := newFakeMessageRepository()
-		service := New(repo, &fakeChatService{exists: false}, newFakeUserService(), &fakeDispatcher{}, 4096)
+		service := New(repo, &fakeChatService{exists: false}, newFakeChatUserService(), &fakeDispatcher{}, 4096)
 
 		_, err := service.CreateMessage(context.Background(), requesterID, chatID, "hello", nil)
 		require.ErrorIs(t, err, errs.ErrChatNotFound)
@@ -382,7 +399,7 @@ func TestCreateMessageAccess(t *testing.T) {
 
 	t.Run("non-member", func(t *testing.T) {
 		repo := newFakeMessageRepository()
-		service := New(repo, &fakeChatService{exists: true}, newFakeUserService(), &fakeDispatcher{}, 4096)
+		service := New(repo, &fakeChatService{exists: true}, newFakeChatUserService(), &fakeDispatcher{}, 4096)
 
 		_, err := service.CreateMessage(context.Background(), requesterID, chatID, "hello", nil)
 		require.ErrorIs(t, err, errs.ErrChatNotFound)
@@ -391,11 +408,11 @@ func TestCreateMessageAccess(t *testing.T) {
 
 	t.Run("member", func(t *testing.T) {
 		repo := newFakeMessageRepository()
-		userService := newFakeUserService()
-		userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Common})
-		userService.logins[requesterID] = "requester"
+		chatUserService := newFakeChatUserService()
+		chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: chatID, Role: model.Common})
+		chatUserService.logins[requesterID] = "requester"
 		dispatcher := &fakeDispatcher{}
-		service := New(repo, &fakeChatService{exists: true}, userService, dispatcher, 4096)
+		service := New(repo, &fakeChatService{exists: true}, chatUserService, dispatcher, 4096)
 
 		message, err := service.CreateMessage(context.Background(), requesterID, chatID, "hello", nil)
 		require.NoError(t, err)
@@ -424,12 +441,12 @@ func TestCreateMessageWithReply(t *testing.T) {
 			ChatID: chatID,
 			Text:   "original",
 		})
-		userService := newFakeUserService()
-		userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Common})
-		userService.logins[requesterID] = "requester"
-		userService.logins[targetAuthorID] = "author"
+		chatUserService := newFakeChatUserService()
+		chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: chatID, Role: model.Common})
+		chatUserService.logins[requesterID] = "requester"
+		chatUserService.logins[targetAuthorID] = "author"
 		dispatcher := &fakeDispatcher{}
-		service := New(repo, &fakeChatService{exists: true}, userService, dispatcher, 4096)
+		service := New(repo, &fakeChatService{exists: true}, chatUserService, dispatcher, 4096)
 
 		message, err := service.CreateMessage(context.Background(), requesterID, chatID, "reply", &targetID)
 		require.NoError(t, err)
@@ -457,9 +474,9 @@ func TestCreateMessageWithReply(t *testing.T) {
 			ChatID: otherChatID,
 			Text:   "original",
 		})
-		userService := newFakeUserService()
-		userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Common})
-		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+		chatUserService := newFakeChatUserService()
+		chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: chatID, Role: model.Common})
+		service := New(repo, &fakeChatService{exists: true}, chatUserService, &fakeDispatcher{}, 4096)
 
 		_, err := service.CreateMessage(context.Background(), requesterID, chatID, "reply", &targetID)
 		require.ErrorIs(t, err, errs.ErrMsgNotFound)
@@ -468,9 +485,9 @@ func TestCreateMessageWithReply(t *testing.T) {
 
 	t.Run("missing target", func(t *testing.T) {
 		repo := newFakeMessageRepository()
-		userService := newFakeUserService()
-		userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: model.Common})
-		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+		chatUserService := newFakeChatUserService()
+		chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: chatID, Role: model.Common})
+		service := New(repo, &fakeChatService{exists: true}, chatUserService, &fakeDispatcher{}, 4096)
 
 		_, err := service.CreateMessage(context.Background(), requesterID, chatID, "reply", &targetID)
 		require.ErrorIs(t, err, errs.ErrMsgNotFound)
@@ -491,13 +508,13 @@ func TestForwardMessage(t *testing.T) {
 		ChatID: sourceChatID,
 		Text:   "original",
 	})
-	userService := newFakeUserService()
-	userService.addUser(model.User{ID: requesterID, ChatID: sourceChatID, Role: model.Common})
-	userService.addUser(model.User{ID: requesterID, ChatID: targetChatID, Role: model.Common})
-	userService.logins[requesterID] = "requester"
-	userService.logins[sourceAuthorID] = "author"
+	chatUserService := newFakeChatUserService()
+	chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: sourceChatID, Role: model.Common})
+	chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: targetChatID, Role: model.Common})
+	chatUserService.logins[requesterID] = "requester"
+	chatUserService.logins[sourceAuthorID] = "author"
 	dispatcher := &fakeDispatcher{}
-	service := New(repo, &fakeChatService{exists: true}, userService, dispatcher, 4096)
+	service := New(repo, &fakeChatService{exists: true}, chatUserService, dispatcher, 4096)
 
 	message, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
 	require.NoError(t, err)
@@ -533,12 +550,12 @@ func TestForwardMessagePreservesOriginalSender(t *testing.T) {
 		Text:          "already forwarded",
 		ForwardedFrom: &model.ForwardedFrom{UserID: originalAuthorID, UserName: "original"},
 	})
-	userService := newFakeUserService()
-	userService.addUser(model.User{ID: requesterID, ChatID: sourceChatID, Role: model.Common})
-	userService.addUser(model.User{ID: requesterID, ChatID: targetChatID, Role: model.Common})
-	userService.logins[requesterID] = "requester"
-	userService.logins[originalAuthorID] = "original"
-	service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+	chatUserService := newFakeChatUserService()
+	chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: sourceChatID, Role: model.Common})
+	chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: targetChatID, Role: model.Common})
+	chatUserService.logins[requesterID] = "requester"
+	chatUserService.logins[originalAuthorID] = "original"
+	service := New(repo, &fakeChatService{exists: true}, chatUserService, &fakeDispatcher{}, 4096)
 
 	message, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
 	require.NoError(t, err)
@@ -558,9 +575,9 @@ func TestForwardMessageAccess(t *testing.T) {
 		repo := newFakeMessageRepository(model.Message{
 			ID: sourceMessageID, UserID: sourceAuthorID, ChatID: sourceChatID, Text: "original",
 		})
-		userService := newFakeUserService()
-		userService.addUser(model.User{ID: requesterID, ChatID: sourceChatID, Role: model.Common})
-		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+		chatUserService := newFakeChatUserService()
+		chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: sourceChatID, Role: model.Common})
+		service := New(repo, &fakeChatService{exists: true}, chatUserService, &fakeDispatcher{}, 4096)
 
 		_, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
 		require.ErrorIs(t, err, errs.ErrChatNotFound)
@@ -571,9 +588,9 @@ func TestForwardMessageAccess(t *testing.T) {
 		repo := newFakeMessageRepository(model.Message{
 			ID: sourceMessageID, UserID: sourceAuthorID, ChatID: sourceChatID, Text: "original",
 		})
-		userService := newFakeUserService()
-		userService.addUser(model.User{ID: requesterID, ChatID: targetChatID, Role: model.Common})
-		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+		chatUserService := newFakeChatUserService()
+		chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: targetChatID, Role: model.Common})
+		service := New(repo, &fakeChatService{exists: true}, chatUserService, &fakeDispatcher{}, 4096)
 
 		_, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
 		require.ErrorIs(t, err, errs.ErrMsgNotFound)
@@ -582,9 +599,9 @@ func TestForwardMessageAccess(t *testing.T) {
 
 	t.Run("missing source message", func(t *testing.T) {
 		repo := newFakeMessageRepository()
-		userService := newFakeUserService()
-		userService.addUser(model.User{ID: requesterID, ChatID: targetChatID, Role: model.Common})
-		service := New(repo, &fakeChatService{exists: true}, userService, &fakeDispatcher{}, 4096)
+		chatUserService := newFakeChatUserService()
+		chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: targetChatID, Role: model.Common})
+		service := New(repo, &fakeChatService{exists: true}, chatUserService, &fakeDispatcher{}, 4096)
 
 		_, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
 		require.ErrorIs(t, err, errs.ErrMsgNotFound)
@@ -604,7 +621,7 @@ func TestUpdateForwardedMessageForbidden(t *testing.T) {
 		Text:          "forwarded",
 		ForwardedFrom: &model.ForwardedFrom{UserID: uuid.New(), UserName: "original"},
 	})
-	service := New(repo, &fakeChatService{exists: true}, newFakeUserService(), &fakeDispatcher{}, 4096)
+	service := New(repo, &fakeChatService{exists: true}, newFakeChatUserService(), &fakeDispatcher{}, 4096)
 
 	err := service.UpdateMessage(context.Background(), msgID, "edited", authorID)
 	require.ErrorIs(t, err, errs.ErrForbidden)
@@ -685,15 +702,15 @@ func TestDeleteMessageAccess(t *testing.T) {
 				ChatID: chatID,
 				Text:   "hello",
 			})
-			userService := newFakeUserService()
+			chatUserService := newFakeChatUserService()
 			if tt.requesterInChat {
-				userService.addUser(model.User{ID: requesterID, ChatID: chatID, Role: tt.requesterRole})
+				chatUserService.addChatUser(model.ChatUser{ID: requesterID, ChatID: chatID, Role: tt.requesterRole})
 			}
 			if tt.authorInChat {
-				userService.addUser(model.User{ID: author, ChatID: chatID, Role: tt.authorRole})
+				chatUserService.addChatUser(model.ChatUser{ID: author, ChatID: chatID, Role: tt.authorRole})
 			}
 			dispatcher := &fakeDispatcher{}
-			service := New(repo, &fakeChatService{exists: true}, userService, dispatcher, 4096)
+			service := New(repo, &fakeChatService{exists: true}, chatUserService, dispatcher, 4096)
 
 			err := service.DeleteMessage(context.Background(), msgID, requesterID)
 
@@ -712,7 +729,7 @@ func TestDeleteMessageAccess(t *testing.T) {
 
 	t.Run("missing message", func(t *testing.T) {
 		repo := newFakeMessageRepository()
-		service := New(repo, &fakeChatService{exists: true}, newFakeUserService(), &fakeDispatcher{}, 4096)
+		service := New(repo, &fakeChatService{exists: true}, newFakeChatUserService(), &fakeDispatcher{}, 4096)
 
 		err := service.DeleteMessage(context.Background(), msgID, requesterID)
 		require.ErrorIs(t, err, errs.ErrMsgNotFound)

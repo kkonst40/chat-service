@@ -41,9 +41,9 @@ func (u *UserConn) writeToConn() {
 	ticker := time.NewTicker(pingPeriod)
 	defer func() {
 		ticker.Stop()
-		u.conn.SetWriteDeadline(time.Now().Add(writeWait))
-		u.conn.WriteMessage(websocket.CloseMessage, []byte{})
-		u.conn.Close()
+		_ = u.conn.SetWriteDeadline(time.Now().Add(writeWait))
+		_ = u.conn.WriteMessage(websocket.CloseMessage, []byte{})
+		_ = u.conn.Close()
 	}()
 
 	for {
@@ -56,15 +56,23 @@ func (u *UserConn) writeToConn() {
 				return
 			}
 
-			u.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if err := u.conn.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
+				return
+			}
 
 			if err := u.conn.WriteJSON(event); err != nil {
-				slog.Error("Error writing json to socket")
+				slog.Debug(
+					"websocket_write_failed",
+					"error", err,
+					"remote_addr", u.conn.RemoteAddr().String(),
+				)
 				return
 			}
 
 		case <-ticker.C:
-			u.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if err := u.conn.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
+				return
+			}
 			if err := u.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}
@@ -74,15 +82,16 @@ func (u *UserConn) writeToConn() {
 
 func (u *UserConn) readFromConn() {
 	defer func() {
-		u.conn.Close()
+		_ = u.conn.Close()
 	}()
 
 	u.conn.SetReadLimit(512)
-	u.conn.SetReadDeadline(time.Now().Add(pongWait))
+	if err := u.conn.SetReadDeadline(time.Now().Add(pongWait)); err != nil {
+		return
+	}
 
 	u.conn.SetPongHandler(func(string) error {
-		u.conn.SetReadDeadline(time.Now().Add(pongWait))
-		return nil
+		return u.conn.SetReadDeadline(time.Now().Add(pongWait))
 	})
 
 	for {

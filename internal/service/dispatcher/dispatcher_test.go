@@ -12,13 +12,13 @@ import (
 	"github.com/kkonst40/chat-service/internal/testutil"
 )
 
-type fakeUserRepository struct {
+type fakeChatUserRepository struct {
 	ids   map[uuid.UUID][]uuid.UUID
 	err   error
 	calls int
 }
 
-func (r *fakeUserRepository) GetChatUserIDs(_ context.Context, chatID uuid.UUID) ([]uuid.UUID, error) {
+func (r *fakeChatUserRepository) GetChatUserIDs(_ context.Context, chatID uuid.UUID) ([]uuid.UUID, error) {
 	r.calls++
 	if r.err != nil {
 		return nil, r.err
@@ -28,7 +28,7 @@ func (r *fakeUserRepository) GetChatUserIDs(_ context.Context, chatID uuid.UUID)
 }
 
 func TestPublish_ExplicitRecipients(t *testing.T) {
-	repo := &fakeUserRepository{}
+	repo := &fakeChatUserRepository{}
 	broadcaster := &testutil.FakeBroadcaster{}
 	dispatcher := New(broadcaster, repo)
 	e := testutil.NewEvent(event.CreateMsg, testutil.ChatID, nil)
@@ -42,7 +42,7 @@ func TestPublish_ExplicitRecipients(t *testing.T) {
 }
 
 func TestPublish_FallbackLookup(t *testing.T) {
-	repo := &fakeUserRepository{
+	repo := &fakeChatUserRepository{
 		ids: map[uuid.UUID][]uuid.UUID{
 			testutil.ChatID: {testutil.UserID, testutil.OtherUserID},
 		},
@@ -60,7 +60,7 @@ func TestPublish_FallbackLookup(t *testing.T) {
 }
 
 func TestPublish_FallbackLookupErrorIsSwallowed(t *testing.T) {
-	repo := &fakeUserRepository{err: errors.New("db error")}
+	repo := &fakeChatUserRepository{err: errors.New("db error")}
 	broadcaster := &testutil.FakeBroadcaster{}
 	dispatcher := New(broadcaster, repo)
 	e := testutil.NewEvent(event.CreateMsg, testutil.ChatID, nil)
