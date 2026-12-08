@@ -2,15 +2,14 @@ package dto
 
 import (
 	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
 type GetChatResponse struct {
 	ID            uuid.UUID `json:"id"`
 	Name          string    `json:"name"`
-	IsGroup       bool      `json:"isGroup"`
-	LastMessageAt time.Time `json:"lastMessageAt"`
+	IsGroup       bool      `json:"is_group"`
+	LastMessageAt time.Time `json:"last_message_at"`
 }
 
 type GetChatsResponse struct {
@@ -18,14 +17,14 @@ type GetChatsResponse struct {
 }
 
 type CreateGroupChatRequest struct {
-	Name      string   `json:"name" validate:"required"`
-	UserNames []string `json:"userNames" validate:"required"`
+	Name      string   `json:"name" validate:"nonblank"`
+	UserNames []string `json:"user_names" validate:"required,dive,nonblank"`
 }
 
 type CreatePersonalChatRequest struct {
-	UserName string `json:"userName" validate:"required"`
+	UserName string `json:"user_name" validate:"nonblank"`
 }
 
 type UpdateChatNameRequest struct {
-	Name string `json:"name" validate:"required"`
+	Name string `json:"name" validate:"nonblank"`
 }

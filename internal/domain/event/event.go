@@ -1,7 +1,7 @@
 package event
 
 import (
-	"github.com/google/uuid"
+	"uuid"
 )
 
 type EventType string
@@ -22,38 +22,52 @@ const (
 
 type Event struct {
 	Type    EventType `json:"type"`
-	ChatID  uuid.UUID `json:"chatId"`
+	ChatID  uuid.UUID `json:"chat_id"`
 	Payload any       `json:"payload"`
 }
 
 type CreateMsgEvent struct {
-	MsgID    uuid.UUID `json:"msgId"`
-	UserID   uuid.UUID `json:"userId"`
-	UserName string    `json:"userName"`
+	MsgID         uuid.UUID              `json:"msg_id"`
+	UserID        uuid.UUID              `json:"user_id"`
+	UserName      string                 `json:"user_name"`
+	Text          string                 `json:"text"`
+	ReplyTo       *ReplyToMsgEvent       `json:"reply_to,omitempty"`
+	ForwardedFrom *ForwardedFromMsgEvent `json:"forwarded_from,omitempty"`
+}
+
+type ReplyToMsgEvent struct {
+	MsgID    uuid.UUID `json:"msg_id"`
+	UserID   uuid.UUID `json:"user_id"`
+	UserName string    `json:"user_name"`
 	Text     string    `json:"text"`
 }
 
+type ForwardedFromMsgEvent struct {
+	UserID   uuid.UUID `json:"user_id"`
+	UserName string    `json:"user_name"`
+}
+
 type UpdateMsgEvent struct {
-	MsgID uuid.UUID `json:"msgId"`
+	MsgID uuid.UUID `json:"msg_id"`
 	Text  string    `json:"text"`
 }
 
 type DeleteMsgEvent struct {
-	MsgID uuid.UUID `json:"msgId"`
+	MsgID uuid.UUID `json:"msg_id"`
 }
 
-type CreateUserEvent struct {
-	UserID      uuid.UUID `json:"userId"`
-	UserName    string    `json:"userName"`
-	NewUserID   uuid.UUID `json:"newUserId"`
-	NewUserName string    `json:"newUserName"`
+type CreateChatUserEvent struct {
+	UserID      uuid.UUID `json:"user_id"`
+	UserName    string    `json:"user_name"`
+	NewUserID   uuid.UUID `json:"new_user_id"`
+	NewUserName string    `json:"new_user_name"`
 }
 
-type DeleteUserEvent struct {
-	UserID          uuid.UUID `json:"userId"`
-	UserName        string    `json:"userName"`
-	DeletedUserID   uuid.UUID `json:"deletedUserId"`
-	DeletedUserName string    `json:"deletedUserName"`
+type DeleteChatUserEvent struct {
+	UserID          uuid.UUID `json:"user_id"`
+	UserName        string    `json:"user_name"`
+	DeletedUserID   uuid.UUID `json:"deleted_user_id"`
+	DeletedUserName string    `json:"deleted_user_name"`
 }
 
 type CreateChatEvent struct {
@@ -65,6 +79,6 @@ type UpdateChatEvent struct {
 }
 
 type DeleteChatEvent struct {
-	UserID   uuid.UUID `json:"userId"`
-	UserName string    `json:"userName"`
+	UserID   uuid.UUID `json:"user_id"`
+	UserName string    `json:"user_name"`
 }

@@ -63,7 +63,13 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
-		slog.ErrorContext(ctx, err.Error())
+		slog.WarnContext(
+			ctx,
+			"websocket_upgrade_failed",
+			"error", err,
+			"user_id", requesterID,
+			"client_ip", clientIP,
+		)
 		return
 	}
 

@@ -2,39 +2,85 @@ package middleware
 
 import (
 	"fmt"
-	"log/slog"
 	"net/http"
+	"strings"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/api/handler"
+	"github.com/kkonst40/chat-service/internal/api/requestinfo"
 	errs "github.com/kkonst40/chat-service/internal/domain/errors"
 	"github.com/kkonst40/chat-service/internal/service/auth"
 )
 
-func Auth(validator *auth.TokenValidator, cookieName string) Middleware {
+// Auth authenticates requests by the access JWT in the Authorization header.
+func Auth(validator *auth.TokenValidator) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
 
-			token, err := r.Cookie(cookieName)
-			if err != nil {
-				handler.WriteError(ctx, w, fmt.Errorf("%w: token not found: %w", errs.ErrUnauthorized, err))
+			tokenString, ok := bearerToken(r.Header.Get("Authorization"))
+			if !ok {
+				handler.WriteError(ctx, w, fmt.Errorf("%w: token not found", errs.ErrUnauthorized))
 				return
 			}
 
-			userID, err := validator.ValidateToken(token.Value)
+			userID, err := validator.ValidateToken(tokenString)
 			if err != nil {
 				handler.WriteError(ctx, w, fmt.Errorf("%w: token validation error: %w", errs.ErrUnauthorized, err))
 				return
 			}
 
-			slog.DebugContext(ctx, "", "userID", userID)
+			if info := requestinfo.FromContext(ctx); info != nil {
+				info.SetUserID(userID)
+			}
 
 			ctx = auth.ContextWithUserID(ctx, userID)
 
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// TicketAuth authenticates a WebSocket handshake by the one-time ticket in
+// the query string. The ticket is consumed on success, so it cannot be
+// replayed.
+func TicketAuth(tickets *auth.TicketStore) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := r.Context()
+
+			userID, err := tickets.Consume(ctx, r.URL.Query().Get("ticket"))
+			if err != nil {
+				handler.WriteError(ctx, w, fmt.Errorf("%w: %w", errs.ErrUnauthorized, err))
+				return
+			}
+
+			if info := requestinfo.FromContext(ctx); info != nil {
+				info.SetUserID(userID)
+			}
+
+			ctx = auth.ContextWithUserID(ctx, userID)
+
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+// bearerToken extracts the token from an "Authorization: Bearer <token>"
+// header value.
+func bearerToken(header string) (string, bool) {
+	const prefix = "Bearer "
+
+	if len(header) <= len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
+		return "", false
+	}
+
+	token := strings.TrimSpace(header[len(prefix):])
+	if token == "" {
+		return "", false
+	}
+
+	return token, true
 }
 
 func DummyAuthQ(next http.Handler) http.Handler {

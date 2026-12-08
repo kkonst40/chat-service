@@ -1,15 +1,18 @@
 package hub
 
 import (
+	"context"
 	"sync"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/domain/event"
 )
 
 type Hub struct {
-	users map[uuid.UUID]map[*UserConn]struct{}
-	mu    sync.RWMutex
+	users        map[uuid.UUID]map[*UserConn]struct{}
+	mu           sync.RWMutex
+	conns        sync.WaitGroup
+	shuttingDown bool
 }
 
 func NewHub() *Hub {
@@ -19,13 +22,22 @@ func NewHub() *Hub {
 }
 
 func (h *Hub) ServeConn(userID uuid.UUID, u *UserConn) {
+	h.mu.Lock()
+	if h.shuttingDown {
+		h.mu.Unlock()
+		_ = u.conn.Close()
+		return
+	}
+	h.conns.Add(1)
+	h.registerLocked(userID, u)
+	h.mu.Unlock()
+
 	defer func() {
 		h.Unregister(userID, u)
 		close(u.send)
-		u.conn.Close()
+		_ = u.conn.Close()
+		h.conns.Done()
 	}()
-
-	h.Register(userID, u)
 
 	go u.writeToConn()
 	u.readFromConn()
@@ -34,6 +46,10 @@ func (h *Hub) ServeConn(userID uuid.UUID, u *UserConn) {
 func (h *Hub) Register(userID uuid.UUID, conn *UserConn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.registerLocked(userID, conn)
+}
+
+func (h *Hub) registerLocked(userID uuid.UUID, conn *UserConn) {
 	if _, ok := h.users[userID]; !ok {
 		h.users[userID] = make(map[*UserConn]struct{})
 	}
@@ -51,6 +67,35 @@ func (h *Hub) Unregister(userID uuid.UUID, conn *UserConn) {
 	}
 }
 
+func (h *Hub) Shutdown(ctx context.Context) error {
+	h.mu.Lock()
+	h.shuttingDown = true
+	conns := make([]*UserConn, 0)
+	for _, userConns := range h.users {
+		for conn := range userConns {
+			conns = append(conns, conn)
+		}
+	}
+	h.mu.Unlock()
+
+	for _, conn := range conns {
+		conn.closeDone()
+	}
+
+	done := make(chan struct{})
+	go func() {
+		h.conns.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (h *Hub) BroadcastToUsers(userIDs []uuid.UUID, e event.Event) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -59,7 +104,7 @@ func (h *Hub) BroadcastToUsers(userIDs []uuid.UUID, e event.Event) {
 			select {
 			case userConn.send <- e:
 			default:
-				close(userConn.done)
+				userConn.closeDone()
 			}
 		}
 	}

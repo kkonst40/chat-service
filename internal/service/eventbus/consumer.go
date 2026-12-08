@@ -2,15 +2,20 @@ package eventbus
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/kkonst40/chat-service/internal/config"
-	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/segmentio/kafka-go"
 )
+
+// errPoisonMessage marks a message that can never be processed (malformed
+// JSON, unsupported schema version/type, invalid payload). Such messages are
+// logged and committed so they do not block the partition forever.
+var errPoisonMessage = errors.New("poison message")
 
 type UserLoginCache interface {
 	GetUserLogins(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]string, error)
@@ -18,84 +23,131 @@ type UserLoginCache interface {
 }
 
 type Consumer struct {
-	client     *kgo.Client
+	reader     *kafka.Reader
 	loginCache UserLoginCache
-	ctx        context.Context
 }
 
 const (
 	topicConsumerGroup = "iapp-consumer-group"
-	topicUserEvents    = "user-events"
+
+	fetchRetryMin = time.Second
+	fetchRetryMax = 30 * time.Second
 )
 
-func NewConsumer(cfg *config.Config, userLoginCache UserLoginCache) (*Consumer, error) {
-	cl, err := kgo.NewClient(
-		kgo.SeedBrokers(fmt.Sprintf("%s:%s", cfg.Kafka.Host, cfg.Kafka.Port)),
-		kgo.ConsumerGroup(topicConsumerGroup),
-		kgo.ConsumeTopics(topicUserEvents),
-		kgo.DisableAutoCommit(),
-	)
-	if err != nil {
-		return nil, err
-	}
-
+func NewConsumer(cfg *config.Config, userLoginCache UserLoginCache) *Consumer {
 	return &Consumer{
-		client:     cl,
+		reader: kafka.NewReader(kafka.ReaderConfig{
+			Brokers:        []string{fmt.Sprintf("%s:%s", cfg.Kafka.Host, cfg.Kafka.Port)},
+			GroupID:        topicConsumerGroup,
+			Topic:          topicUserEvents,
+			CommitInterval: 0,
+			StartOffset:    kafka.FirstOffset,
+			MaxWait:        time.Second,
+		}),
 		loginCache: userLoginCache,
-	}, nil
+	}
 }
 
 func (c *Consumer) Run(ctx context.Context) {
-	c.ctx = ctx
-	defer c.client.Close()
+	defer func() {
+		if err := c.reader.Close(); err != nil {
+			slog.Error("kafka_reader_close_failed", "error", err)
+		}
+	}()
+
+	retryDelay := fetchRetryMin
 
 	for {
-		fetches := c.client.PollFetches(ctx)
-		if errs := fetches.Errors(); len(errs) > 0 {
+		msg, err := c.reader.FetchMessage(ctx)
+		if err != nil {
 			if ctx.Err() != nil {
-				break
+				return
 			}
+
+			slog.Error("kafka_fetch_failed", "error", err, "retry_in", retryDelay)
+
+			timer := time.NewTimer(retryDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+
+			retryDelay = min(retryDelay*2, fetchRetryMax)
 			continue
 		}
+		retryDelay = fetchRetryMin
 
-		iter := fetches.RecordIter()
-		for !iter.Done() {
-			record := iter.Next()
-			slog.Debug("Kafka message", "partition", record.Partition, "key", string(record.Key), "value", string(record.Value))
+		slog.Debug(
+			"kafka_record",
+			"topic", msg.Topic,
+			"partition", msg.Partition,
+			"offset", msg.Offset,
+			"key_len", len(msg.Key),
+			"value_bytes", len(msg.Value),
+		)
 
-			err := c.handleMessage(record.Value)
-			if err != nil {
-				slog.Error("Handling message from Kafka", "key", string(record.Key), "error", err.Error())
+		if err := c.handleMessage(ctx, msg.Value); err != nil {
+			slog.Error(
+				"kafka_message_failed",
+				"topic", msg.Topic,
+				"partition", msg.Partition,
+				"offset", msg.Offset,
+				"key_len", len(msg.Key),
+				"error", err,
+			)
+
+			// Transient failures (for example Redis is down) are not
+			// committed, so they can be replayed after a restart. Poison
+			// messages are committed below and therefore skipped.
+			if !errors.Is(err, errPoisonMessage) {
 				continue
 			}
-
-			commitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			c.client.CommitRecords(commitCtx, record)
-			cancel()
 		}
+
+		commitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := c.reader.CommitMessages(commitCtx, msg); err != nil {
+			slog.Error(
+				"kafka_commit_failed",
+				"topic", msg.Topic,
+				"partition", msg.Partition,
+				"offset", msg.Offset,
+				"error", err,
+			)
+		}
+		cancel()
 	}
 }
 
-func (c *Consumer) handleMessage(data []byte) error {
-	var event eventMessage
-	if err := json.Unmarshal(data, &event); err != nil {
-		slog.Error("event message unmarshaling", "error", err.Error())
-		return err
+func (c *Consumer) handleMessage(ctx context.Context, data []byte) error {
+	envelope, err := decodeEvent(data)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errPoisonMessage, err)
 	}
 
-	switch event.Type {
+	switch envelope.Type {
 	case eventTypeLoginUpdate:
-		var p loginUpdatePayload
-		json.Unmarshal(event.Payload, &p)
-
-		if err := c.loginCache.SetUserLogins(c.ctx, map[uuid.UUID]string{p.UserID: p.Login}); err != nil {
-			slog.Error("user login cache SetUserLogins error", "error", err)
-			return err
+		var payload loginUpdatePayload
+		if err := envelope.payloadAs(&payload); err != nil {
+			return fmt.Errorf("%w: %w", errPoisonMessage, err)
 		}
 
+		if err := c.loginCache.SetUserLogins(ctx, map[uuid.UUID]string{
+			payload.UserID: payload.Login,
+		}); err != nil {
+			return fmt.Errorf("set user login cache: %w", err)
+		}
+
+		slog.DebugContext(
+			ctx,
+			"user_login_cache_updated",
+			"event_id", envelope.ID,
+			"user_id", payload.UserID,
+		)
+
 	default:
-		slog.Error("unknown event", "type", event.Type)
-		return fmt.Errorf("unknown event type")
+		return fmt.Errorf("%w: unexpected event type %q", errPoisonMessage, envelope.Type)
 	}
 
 	return nil

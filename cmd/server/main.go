@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -10,45 +11,78 @@ import (
 
 	"github.com/kkonst40/chat-service/internal/app"
 	"github.com/kkonst40/chat-service/internal/config"
-	"github.com/kkonst40/chat-service/internal/service/logger"
+	"github.com/kkonst40/chat-service/internal/observability/logger"
 )
 
 func main() {
-	slog.SetDefault(slog.Default())
-
 	cfg, err := config.Load()
 	if err != nil {
-		slog.Error("Config loading", "error", err.Error())
-		slog.Info("Server exiting")
+		fmt.Fprintf(os.Stderr, "config loading failed: %v\n", err)
 		os.Exit(1)
 	}
 
-	log := logger.New(cfg.Env)
+	log, err := logger.New(cfg.Env, cfg.LogLevel, os.Stdout)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "logger initialization failed: %v\n", err)
+		os.Exit(1)
+	}
 	slog.SetDefault(log)
+
+	slog.Info("application_starting", "listen_addr", ":"+cfg.Port)
 
 	application, err := app.New(cfg)
 	if err != nil {
-		slog.Error("Application creating", "error", err.Error())
-		slog.Info("Server exiting")
+		slog.Error("application_create_failed", "error", err)
 		os.Exit(1)
 	}
 
-	appCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGINT)
-	defer cancel()
+	appCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
+	runErrCh := make(chan error, 1)
 	go func() {
-		err = application.Run(appCtx)
-		if err != nil {
-			slog.Error("Application running", "error", err.Error())
-			slog.Info("Server exiting")
-			os.Exit(1)
-		}
+		runErrCh <- application.Run(appCtx)
 	}()
 
-	<-appCtx.Done()
+	exitCode := 0
+	runFinished := false
+
+	select {
+	case <-appCtx.Done():
+		slog.Info("application_shutdown_started")
+	case err := <-runErrCh:
+		runFinished = true
+		if err != nil {
+			slog.Error("application_run_failed", "error", err)
+			exitCode = 1
+		}
+	}
+
+	// Restore default signal handling so a second signal can force exit
+	// if the graceful shutdown hangs.
+	stop()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	application.Shutdown(shutdownCtx)
+
+	if !runFinished {
+		select {
+		case err := <-runErrCh:
+			if err != nil {
+				slog.Error("application_run_failed", "error", err)
+				exitCode = 1
+			}
+		case <-shutdownCtx.Done():
+			slog.Error("application_shutdown_timeout", "error", shutdownCtx.Err())
+			exitCode = 1
+		}
+	}
+
+	slog.Info("application_shutdown_finished")
+
+	if exitCode != 0 {
+		os.Exit(exitCode)
+	}
 }

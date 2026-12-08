@@ -2,8 +2,7 @@ package model
 
 import (
 	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
 type Chat struct {
@@ -16,7 +15,7 @@ type Chat struct {
 type ChatFilter string
 
 const (
-	AllChats      = ChatFilter("all")
-	PersonalChats = ChatFilter("personal")
-	GroupChats    = ChatFilter("group")
+	AllChats      ChatFilter = "all"
+	PersonalChats ChatFilter = "personal"
+	GroupChats    ChatFilter = "group"
 )
