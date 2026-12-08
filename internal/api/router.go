@@ -8,6 +8,7 @@ import (
 	chatuserhandler "github.com/kkonst40/chat-service/internal/api/handler/chatuser"
 	messagehandler "github.com/kkonst40/chat-service/internal/api/handler/message"
 	wshandler "github.com/kkonst40/chat-service/internal/api/handler/ws"
+	wstickethandler "github.com/kkonst40/chat-service/internal/api/handler/wsticket"
 	"github.com/kkonst40/chat-service/internal/api/limit/ratelimiter"
 	"github.com/kkonst40/chat-service/internal/api/middleware"
 	"github.com/kkonst40/chat-service/internal/config"
@@ -19,7 +20,9 @@ func NewRouter(
 	chatUserHandler *chatuserhandler.Handler,
 	messageHandler *messagehandler.Handler,
 	wsHandler *wshandler.Handler,
+	wsTicketHandler *wstickethandler.Handler,
 	tokenValidator *auth.TokenValidator,
+	ticketStore *auth.TicketStore,
 	rateLimiter *ratelimiter.IPRateLimiter,
 	cfg *config.Config,
 ) http.Handler {
@@ -48,18 +51,19 @@ func NewRouter(
 		middleware.Recovery,
 		middleware.LimitRate(rateLimiter),
 		middleware.Timeout(time.Duration(cfg.RequestTimeoutSeconds)*time.Second),
-		middleware.Auth(tokenValidator, cfg.JWT.CookieName),
+		middleware.Auth(tokenValidator),
 	)
 
 	wsStack := middleware.CreateStack(
 		middleware.Logger,
 		middleware.Recovery,
 		middleware.LimitRate(rateLimiter),
-		middleware.Auth(tokenValidator, cfg.JWT.CookieName),
+		middleware.TicketAuth(ticketStore),
 	)
 
 	mainRouter := http.NewServeMux()
 	mainRouter.Handle("/", httpStack(router))
+	mainRouter.Handle("POST /ws-ticket", httpStack(http.HandlerFunc(wsTicketHandler.Issue)))
 	mainRouter.Handle("GET /connect", wsStack(http.HandlerFunc(wsHandler.HandleConnection)))
 
 	return mainRouter

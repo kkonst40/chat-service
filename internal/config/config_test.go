@@ -17,7 +17,6 @@ var validEnv = map[string]string{
 	"JWT_SECRET":               "super-secret",
 	"JWT_ISSUER":               "issuer",
 	"JWT_AUDIENCE":             "audience",
-	"JWT_COOKIE":               "session",
 	"DB_HOST":                  "postgres",
 	"DB_PORT":                  "5432",
 	"POSTGRES_USER":            "chat",

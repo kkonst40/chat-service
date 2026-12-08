@@ -19,10 +19,9 @@ type DBConfig struct {
 }
 
 type JWTConfig struct {
-	SecretKey  string
-	Issuer     string
-	Audience   string
-	CookieName string
+	SecretKey string
+	Issuer    string
+	Audience  string
 }
 
 type RedisConfig struct {
@@ -53,6 +52,7 @@ type Config struct {
 	MaxRequestBodyBytes   int64
 	LoginCacheTTLHours    int
 	WSConnsPerIP          int
+	WSTicketTTLSeconds    int
 	JWT                   JWTConfig
 	DB                    DBConfig
 	Redis                 RedisConfig
@@ -124,6 +124,10 @@ func Load() (*Config, error) {
 		return valInt
 	}
 
+	getOptionalEnvInt := func(key string, defaultValue int) int {
+		return int(getOptionalEnvInt64(key, int64(defaultValue)))
+	}
+
 	cfg := &Config{
 		Env:                   getEnvString("ENV"),
 		LogLevel:              os.Getenv("LOG_LEVEL"),
@@ -133,11 +137,11 @@ func Load() (*Config, error) {
 		MaxRequestBodyBytes:   getOptionalEnvInt64("MAX_REQUEST_BODY_BYTES", DefaultMaxRequestBodyBytes),
 		LoginCacheTTLHours:    getEnvInt("LOGIN_CACHE_TTL"),
 		WSConnsPerIP:          getEnvInt("WSCONNS_PER_IP"),
+		WSTicketTTLSeconds:    getOptionalEnvInt("WS_TICKET_TTL_SECONDS", 30),
 		JWT: JWTConfig{
-			SecretKey:  getEnvString("JWT_SECRET"),
-			Issuer:     getEnvString("JWT_ISSUER"),
-			Audience:   getEnvString("JWT_AUDIENCE"),
-			CookieName: getEnvString("JWT_COOKIE"),
+			SecretKey: getEnvString("JWT_SECRET"),
+			Issuer:    getEnvString("JWT_ISSUER"),
+			Audience:  getEnvString("JWT_AUDIENCE"),
 		},
 		DB: DBConfig{
 			Host:     getEnvString("DB_HOST"),

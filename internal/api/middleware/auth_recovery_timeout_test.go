@@ -13,12 +13,12 @@ import (
 	"github.com/kkonst40/chat-service/internal/testutil"
 )
 
-func TestAuth_RejectsMissingCookie(t *testing.T) {
+func TestAuth_RejectsMissingHeader(t *testing.T) {
 	validator := auth.NewTokenValidator(&config.Config{JWT: config.JWTConfig{
 		SecretKey: "secret", Issuer: "issuer", Audience: "audience",
 	}})
 
-	handler := Auth(validator, "session")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := Auth(validator)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 
@@ -28,17 +28,36 @@ func TestAuth_RejectsMissingCookie(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 }
 
+func TestAuth_RejectsMalformedHeader(t *testing.T) {
+	validator := auth.NewTokenValidator(&config.Config{JWT: config.JWTConfig{
+		SecretKey: "secret", Issuer: "issuer", Audience: "audience",
+	}})
+
+	handler := Auth(validator)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	for _, header := range []string{"", "Basic dXNlcjpwYXNz", "Bearer", "Bearer "} {
+		request := httptest.NewRequest(http.MethodGet, "/test", nil)
+		request.Header.Set("Authorization", header)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+
+		require.Equal(t, http.StatusUnauthorized, recorder.Code, "header %q", header)
+	}
+}
+
 func TestAuth_RejectsInvalidToken(t *testing.T) {
 	validator := auth.NewTokenValidator(&config.Config{JWT: config.JWTConfig{
 		SecretKey: "secret", Issuer: "issuer", Audience: "audience",
 	}})
 
-	handler := Auth(validator, "session")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := Auth(validator)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 
 	request := httptest.NewRequest(http.MethodGet, "/test", nil)
-	testutil.WithCookie(request, "session", "not-a-token")
+	testutil.WithBearerAuth(request, "not-a-token")
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
@@ -57,12 +76,12 @@ func TestAuth_RejectsExpiredToken(t *testing.T) {
 		ExpiresAt: time.Now().Add(-time.Minute),
 	})
 
-	handler := Auth(validator, "session")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := Auth(validator)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 
 	request := httptest.NewRequest(http.MethodGet, "/test", nil)
-	testutil.WithCookie(request, "session", token)
+	testutil.WithBearerAuth(request, token)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
@@ -82,13 +101,13 @@ func TestAuth_AcceptsValidToken(t *testing.T) {
 	})
 
 	var gotUserID string
-	handler := Auth(validator, "session")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := Auth(validator)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotUserID = auth.GetUserID(r.Context()).String()
 		w.WriteHeader(http.StatusNoContent)
 	}))
 
 	request := httptest.NewRequest(http.MethodGet, "/test", nil)
-	testutil.WithCookie(request, "session", token)
+	testutil.WithBearerAuth(request, token)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 

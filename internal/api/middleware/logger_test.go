@@ -207,19 +207,17 @@ func TestAuthAddsUserIDToAccessLogWithoutSeparateLog(t *testing.T) {
 	buf := captureDefaultLogger(t)
 
 	const (
-		secret     = "test-secret"
-		issuer     = "test-issuer"
-		audience   = "test-audience"
-		cookieName = "session"
+		secret   = "test-secret"
+		issuer   = "test-issuer"
+		audience = "test-audience"
 	)
 	userID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000504")
 
 	cfg := &config.Config{
 		JWT: config.JWTConfig{
-			SecretKey:  secret,
-			Issuer:     issuer,
-			Audience:   audience,
-			CookieName: cookieName,
+			SecretKey: secret,
+			Issuer:    issuer,
+			Audience:  audience,
 		},
 	}
 	validator := auth.NewTokenValidator(cfg)
@@ -236,13 +234,13 @@ func TestAuthAddsUserIDToAccessLogWithoutSeparateLog(t *testing.T) {
 	require.NoError(t, err)
 
 	var gotUserID uuid.UUID
-	handler := Logger(Auth(validator, cookieName)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := Logger(Auth(validator)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotUserID = auth.GetUserID(r.Context())
 		w.WriteHeader(http.StatusNoContent)
 	})))
 
 	request := httptest.NewRequest(http.MethodGet, "/test", nil)
-	request.AddCookie(&http.Cookie{Name: cookieName, Value: signedToken})
+	request.Header.Set("Authorization", "Bearer "+signedToken)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
