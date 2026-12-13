@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/kkonst40/chat-service/internal/config"
+	"github.com/kkonst40/svc-chat/internal/config"
 )
 
 func newTestLimiter(t *testing.T, limit, burst int) *IPRateLimiter {

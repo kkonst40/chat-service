@@ -1,4 +1,4 @@
-module github.com/kkonst40/chat-service
+module github.com/kkonst40/svc-chat
 
 go 1.27.1
 

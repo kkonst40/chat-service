@@ -10,7 +10,10 @@ import (
 var validEnv = map[string]string{
 	"ENV":                      "prod",
 	"PORT":                     "8080",
-	"SSO_URL":                  "sso:50051",
+	"PROFILE_GRPC_URL":         "profile:50052",
+	"MEDIA_URL":                "http://media:8084",
+	"MEDIA_INTERNAL_TOKEN":     "internal-token",
+	"MEDIA_TIMEOUT":            "30",
 	"REQUEST_TIMEOUT":          "15",
 	"LOGIN_CACHE_TTL":          "24",
 	"WSCONNS_PER_IP":           "5",

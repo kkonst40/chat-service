@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"uuid"
 
-	"github.com/kkonst40/chat-service/internal/api/dto"
-	"github.com/kkonst40/chat-service/internal/api/handler"
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/service/auth"
+	"github.com/kkonst40/svc-chat/internal/api/dto"
+	"github.com/kkonst40/svc-chat/internal/api/handler"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/service/auth"
 )
 
 type Handler struct {
@@ -21,7 +21,14 @@ type Handler struct {
 
 type MessageService interface {
 	GetChatMessages(ctx context.Context, chatID uuid.UUID, from uuid.UUID, count int64, requesterID uuid.UUID) ([]model.Message, error)
-	CreateMessage(ctx context.Context, userID uuid.UUID, chatID uuid.UUID, text string, replyToMessageID *uuid.UUID) (*model.Message, error)
+	CreateMessage(
+		ctx context.Context,
+		userID uuid.UUID,
+		chatID uuid.UUID,
+		text string,
+		replyToMessageID *uuid.UUID,
+		attachmentIDs ...[]uuid.UUID,
+	) (*model.Message, error)
 	ForwardMessage(ctx context.Context, requesterID, targetChatID, sourceMessageID uuid.UUID) (*model.Message, error)
 	UpdateMessage(ctx context.Context, msgID uuid.UUID, text string, requesterID uuid.UUID) error
 	DeleteMessage(ctx context.Context, msgID uuid.UUID, requesterID uuid.UUID) error
@@ -99,6 +106,26 @@ func (h *Handler) GetChatMessages(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		attachments := make([]dto.AttachmentResponse, 0, len(message.Attachments))
+		for _, attachment := range message.Attachments {
+			thumbURL := ""
+			if attachment.IsImage() {
+				thumbURL = "/api/chat/media/" + attachment.ID.String() + "?variant=thumb"
+			}
+
+			attachments = append(attachments, dto.AttachmentResponse{
+				ID:          attachment.ID,
+				Kind:        attachment.Kind,
+				FileName:    attachment.FileName,
+				Width:       attachment.Width,
+				Height:      attachment.Height,
+				ContentType: attachment.ContentType,
+				Size:        attachment.SizeBytes,
+				URL:         "/api/chat/media/" + attachment.ID.String(),
+				ThumbURL:    thumbURL,
+			})
+		}
+
 		resp.Messages = append(resp.Messages, dto.GetMessageResponse{
 			ID:            message.ID,
 			UserID:        message.UserID,
@@ -108,6 +135,7 @@ func (h *Handler) GetChatMessages(w http.ResponseWriter, r *http.Request) {
 			CreatedAt:     message.CreatedAt,
 			ReplyTo:       replyTo,
 			ForwardedFrom: forwardedFrom,
+			Attachments:   attachments,
 		})
 	}
 
@@ -130,7 +158,14 @@ func (h *Handler) CreateMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := h.messageService.CreateMessage(ctx, requesterID, chatID, req.Text, req.ReplyToMessageID); err != nil {
+	if _, err := h.messageService.CreateMessage(
+		ctx,
+		requesterID,
+		chatID,
+		req.Text,
+		req.ReplyToMessageID,
+		req.AttachmentIDs,
+	); err != nil {
 		handler.WriteError(ctx, w, err)
 		return
 	}

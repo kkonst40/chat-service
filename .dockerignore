@@ -16,6 +16,7 @@ obj/
 *.exe
 
 Dockerfile
+Dockerfile.extra
 docker-compose.yml
 .dockerignore
 

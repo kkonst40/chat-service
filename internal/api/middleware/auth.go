@@ -6,10 +6,10 @@ import (
 	"strings"
 	"uuid"
 
-	"github.com/kkonst40/chat-service/internal/api/handler"
-	"github.com/kkonst40/chat-service/internal/api/requestinfo"
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
-	"github.com/kkonst40/chat-service/internal/service/auth"
+	"github.com/kkonst40/svc-chat/internal/api/handler"
+	"github.com/kkonst40/svc-chat/internal/api/requestinfo"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/service/auth"
 )
 
 // Auth authenticates requests by the access JWT in the Authorization header.

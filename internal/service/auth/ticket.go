@@ -64,7 +64,7 @@ func (s *TicketStore) Consume(ctx context.Context, ticket string) (uuid.UUID, er
 
 	id, err := uuid.Parse(userID)
 	if err != nil {
-		return uuid.Nil(), fmt.Errorf("%w: parse user id %q: %v", ErrInvalidWSTicket, userID, err)
+		return uuid.Nil(), fmt.Errorf("%w: parse user id %q: %w", ErrInvalidWSTicket, userID, err)
 	}
 
 	return id, nil

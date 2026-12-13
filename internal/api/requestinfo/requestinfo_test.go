@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/kkonst40/chat-service/internal/api/requestinfo"
-	"github.com/kkonst40/chat-service/internal/testutil"
+	"github.com/kkonst40/svc-chat/internal/api/requestinfo"
+	"github.com/kkonst40/svc-chat/internal/testutil"
 )
 
 func TestInfo_RequestID(t *testing.T) {

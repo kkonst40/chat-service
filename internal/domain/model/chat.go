@@ -6,10 +6,16 @@ import (
 )
 
 type Chat struct {
-	ID            uuid.UUID
-	Name          string
-	IsGroup       bool
-	LastMessageAt time.Time
+	ID             uuid.UUID
+	Name           string
+	IsGroup        bool
+	LastMessageAt  time.Time
+	InterlocutorID *uuid.UUID
+}
+
+type ChatMediaLink struct {
+	MessageID uuid.UUID
+	MediaID   uuid.UUID
 }
 
 type ChatFilter string

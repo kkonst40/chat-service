@@ -14,12 +14,12 @@ import (
 )
 
 const (
-	serviceName = "chat-service"
+	serviceName = "svc-chat"
 	redacted    = "[REDACTED]"
 )
 
 // Version can be overridden at build time with:
-// -ldflags "-X github.com/kkonst40/chat-service/internal/observability/logger.Version=<version>"
+// -ldflags "-X github.com/kkonst40/svc-chat/internal/observability/logger.Version=<version>"
 var Version string
 
 type ctxKey struct{}

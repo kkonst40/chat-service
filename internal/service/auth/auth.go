@@ -5,7 +5,7 @@ import (
 	"uuid"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/kkonst40/chat-service/internal/config"
+	"github.com/kkonst40/svc-chat/internal/config"
 )
 
 type ctxKey struct{}

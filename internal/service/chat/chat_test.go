@@ -11,15 +11,16 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
-	"github.com/kkonst40/chat-service/internal/domain/event"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/observability/logger"
-	"github.com/kkonst40/chat-service/internal/repository"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/domain/event"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/observability/logger"
+	"github.com/kkonst40/svc-chat/internal/repository"
 )
 
 type fakeChatRepository struct {
-	chats map[uuid.UUID]model.Chat
+	chats     map[uuid.UUID]model.Chat
+	userChats []model.Chat
 
 	updateNameCalls int
 	updateNameErr   error
@@ -48,7 +49,7 @@ func (r *fakeChatRepository) GetChat(_ context.Context, chatID uuid.UUID) (model
 }
 
 func (r *fakeChatRepository) GetUserChats(context.Context, uuid.UUID, model.ChatFilter) ([]model.Chat, error) {
-	return nil, nil
+	return r.userChats, nil
 }
 
 func (r *fakeChatRepository) CreateGroupChat(context.Context, *model.Chat, uuid.UUID, []uuid.UUID) error {
@@ -75,6 +76,13 @@ func (r *fakeChatRepository) DeletePersonalChat(context.Context, uuid.UUID, uuid
 	return nil
 }
 
+func (r *fakeChatRepository) GetChatMediaLinks(
+	_ context.Context,
+	_ uuid.UUID,
+) ([]model.ChatMediaLink, error) {
+	return nil, nil
+}
+
 func (r *fakeChatRepository) ChatExists(_ context.Context, chatID uuid.UUID) (bool, error) {
 	_, ok := r.chats[chatID]
 
@@ -82,16 +90,18 @@ func (r *fakeChatRepository) ChatExists(_ context.Context, chatID uuid.UUID) (bo
 }
 
 type fakeChatUserService struct {
-	users   map[uuid.UUID]map[uuid.UUID]model.ChatUser
-	logins  map[uuid.UUID]string
-	userIDs map[string]uuid.UUID
+	users         map[uuid.UUID]map[uuid.UUID]model.ChatUser
+	logins        map[uuid.UUID]string
+	userIDs       map[string]uuid.UUID
+	interlocutors map[uuid.UUID]uuid.UUID
 }
 
 func newFakeChatUserService() *fakeChatUserService {
 	return &fakeChatUserService{
-		users:   make(map[uuid.UUID]map[uuid.UUID]model.ChatUser),
-		logins:  make(map[uuid.UUID]string),
-		userIDs: make(map[string]uuid.UUID),
+		users:         make(map[uuid.UUID]map[uuid.UUID]model.ChatUser),
+		logins:        make(map[uuid.UUID]string),
+		userIDs:       make(map[string]uuid.UUID),
+		interlocutors: make(map[uuid.UUID]uuid.UUID),
 	}
 }
 
@@ -129,12 +139,16 @@ func (s *fakeChatUserService) GetUserIDs(context.Context, []string) (map[string]
 	return s.userIDs, nil
 }
 
-func (s *fakeChatUserService) GetUserLogins(context.Context, []uuid.UUID) (map[uuid.UUID]string, error) {
-	return s.logins, nil
+func (s *fakeChatUserService) GetUserInfos(context.Context, []uuid.UUID) (map[uuid.UUID]model.UserInfo, error) {
+	result := make(map[uuid.UUID]model.UserInfo, len(s.logins))
+	for id, login := range s.logins {
+		result[id] = model.UserInfo{ID: id, Login: login, Nickname: login}
+	}
+	return result, nil
 }
 
 func (s *fakeChatUserService) GetPersonalChatsInterlocutors(context.Context, uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
-	return map[uuid.UUID]uuid.UUID{}, nil
+	return s.interlocutors, nil
 }
 
 func (s *fakeChatUserService) AddChatUsers(context.Context, uuid.UUID, []string, uuid.UUID) error {
@@ -192,6 +206,33 @@ func auditEntries(t *testing.T, buf *bytes.Buffer) []map[string]any {
 	}
 
 	return result
+}
+
+func TestGetUserChatsSetsInterlocutorForPersonalChats(t *testing.T) {
+	requesterID := uuid.NewV7()
+	peerID := uuid.NewV7()
+	personalChatID := uuid.NewV7()
+	groupChatID := uuid.NewV7()
+
+	repo := newFakeChatRepository()
+	repo.userChats = []model.Chat{
+		{ID: personalChatID, IsGroup: false},
+		{ID: groupChatID, Name: "team", IsGroup: true},
+	}
+
+	chatUserService := newFakeChatUserService()
+	chatUserService.interlocutors[personalChatID] = peerID
+	chatUserService.logins[peerID] = "bob"
+
+	service := New(repo, chatUserService, &fakeDispatcher{})
+	chats, err := service.GetUserChats(context.Background(), requesterID, model.AllChats)
+	require.NoError(t, err)
+	require.Len(t, chats, 2)
+
+	require.Equal(t, "bob", chats[0].Name)
+	require.NotNil(t, chats[0].InterlocutorID)
+	require.Equal(t, peerID, *chats[0].InterlocutorID)
+	require.Nil(t, chats[1].InterlocutorID)
 }
 
 func TestChatMutationsEmitAuditEvents(t *testing.T) {

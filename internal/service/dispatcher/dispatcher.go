@@ -4,7 +4,7 @@ import (
 	"context"
 	"uuid"
 
-	"github.com/kkonst40/chat-service/internal/domain/event"
+	"github.com/kkonst40/svc-chat/internal/domain/event"
 )
 
 type Dispatcher struct {

@@ -8,7 +8,8 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/kkonst40/chat-service/internal/config"
+	"github.com/kkonst40/svc-chat/internal/config"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
 	"github.com/segmentio/kafka-go"
 )
 
@@ -17,34 +18,34 @@ import (
 // logged and committed so they do not block the partition forever.
 var errPoisonMessage = errors.New("poison message")
 
-type UserLoginCache interface {
-	GetUserLogins(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]string, error)
-	SetUserLogins(ctx context.Context, logins map[uuid.UUID]string) error
+type UserInfoCache interface {
+	GetUserInfos(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]model.UserInfo, error)
+	UpsertUserInfos(ctx context.Context, infos map[uuid.UUID]model.UserInfo) error
 }
 
 type Consumer struct {
-	reader     *kafka.Reader
-	loginCache UserLoginCache
+	reader        *kafka.Reader
+	userInfoCache UserInfoCache
 }
 
 const (
-	topicConsumerGroup = "iapp-consumer-group"
+	topicConsumerGroup = "chat-profile-consumer-group"
 
 	fetchRetryMin = time.Second
 	fetchRetryMax = 30 * time.Second
 )
 
-func NewConsumer(cfg *config.Config, userLoginCache UserLoginCache) *Consumer {
+func NewConsumer(cfg *config.Config, userInfoCache UserInfoCache) *Consumer {
 	return &Consumer{
 		reader: kafka.NewReader(kafka.ReaderConfig{
 			Brokers:        []string{fmt.Sprintf("%s:%s", cfg.Kafka.Host, cfg.Kafka.Port)},
 			GroupID:        topicConsumerGroup,
-			Topic:          topicUserEvents,
+			Topic:          topicProfileEvents,
 			CommitInterval: 0,
 			StartOffset:    kafka.FirstOffset,
 			MaxWait:        time.Second,
 		}),
-		loginCache: userLoginCache,
+		userInfoCache: userInfoCache,
 	}
 }
 
@@ -127,23 +128,30 @@ func (c *Consumer) handleMessage(ctx context.Context, data []byte) error {
 	}
 
 	switch envelope.Type {
-	case eventTypeLoginUpdate:
-		var payload loginUpdatePayload
+	case eventTypeProfileUpdated:
+		var payload profileUpdatedPayload
 		if err := envelope.payloadAs(&payload); err != nil {
 			return fmt.Errorf("%w: %w", errPoisonMessage, err)
 		}
 
-		if err := c.loginCache.SetUserLogins(ctx, map[uuid.UUID]string{
-			payload.UserID: payload.Login,
+		if err := c.userInfoCache.UpsertUserInfos(ctx, map[uuid.UUID]model.UserInfo{
+			payload.UserID: {
+				ID:        payload.UserID,
+				Login:     payload.Login,
+				Nickname:  payload.Nickname,
+				AvatarURL: payload.AvatarURL,
+				Revision:  payload.Revision,
+			},
 		}); err != nil {
-			return fmt.Errorf("set user login cache: %w", err)
+			return fmt.Errorf("upsert user info cache: %w", err)
 		}
 
 		slog.DebugContext(
 			ctx,
-			"user_login_cache_updated",
+			"user_info_cache_updated",
 			"event_id", envelope.ID,
 			"user_id", payload.UserID,
+			"revision", payload.Revision,
 		)
 
 	default:

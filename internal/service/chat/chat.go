@@ -8,17 +8,22 @@ import (
 	"time"
 	"uuid"
 
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
-	"github.com/kkonst40/chat-service/internal/domain/event"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/observability/audit"
-	"github.com/kkonst40/chat-service/internal/repository"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/domain/event"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/observability/audit"
+	"github.com/kkonst40/svc-chat/internal/repository"
 )
 
 type Service struct {
 	chatRepository  ChatRepository
 	chatUserService ChatUserService
 	dispatcher      Dispatcher
+	media           MediaClient
+}
+
+type MediaClient interface {
+	Detach(ctx context.Context, messageID uuid.UUID) error
 }
 
 type ChatRepository interface {
@@ -29,6 +34,7 @@ type ChatRepository interface {
 	UpdateChatName(ctx context.Context, chatID uuid.UUID, name string) error
 	DeleteChat(ctx context.Context, chatID uuid.UUID) error
 	DeletePersonalChat(ctx context.Context, userID1, userID2 uuid.UUID) error
+	GetChatMediaLinks(ctx context.Context, chatID uuid.UUID) ([]model.ChatMediaLink, error)
 	ChatExists(ctx context.Context, chatID uuid.UUID) (bool, error)
 }
 
@@ -36,7 +42,7 @@ type ChatUserService interface {
 	GetChatUser(ctx context.Context, chatID uuid.UUID, userID uuid.UUID) (model.ChatUser, error)
 	GetChatUserIDs(ctx context.Context, chatID uuid.UUID) ([]uuid.UUID, error)
 	GetUserIDs(ctx context.Context, userLogins []string) (map[string]uuid.UUID, error)
-	GetUserLogins(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]string, error)
+	GetUserInfos(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]model.UserInfo, error)
 	GetPersonalChatsInterlocutors(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
 	AddChatUsers(ctx context.Context, chatID uuid.UUID, userNames []string, requesterID uuid.UUID) error
 }
@@ -49,11 +55,18 @@ func New(
 	chatRepository ChatRepository,
 	chatUserService ChatUserService,
 	dispatcher Dispatcher,
+	media ...MediaClient,
 ) *Service {
+	var mediaClient MediaClient
+	if len(media) > 0 {
+		mediaClient = media[0]
+	}
+
 	return &Service{
 		chatRepository:  chatRepository,
 		chatUserService: chatUserService,
 		dispatcher:      dispatcher,
+		media:           mediaClient,
 	}
 }
 
@@ -91,15 +104,23 @@ func (s *Service) GetUserChats(ctx context.Context, userID uuid.UUID, filter mod
 		userIDs = append(userIDs, interlocutorID)
 	}
 
-	logins, err := s.chatUserService.GetUserLogins(ctx, userIDs)
+	infos, err := s.chatUserService.GetUserInfos(ctx, userIDs)
 	if err != nil {
 		return nil, fmt.Errorf("get user %v chats: %w", userID, err)
 	}
 
 	for i := range chats {
-		if !chats[i].IsGroup {
-			chats[i].Name = logins[chatsInterlocutors[chats[i].ID]]
+		if chats[i].IsGroup {
+			continue
 		}
+
+		interlocutorID, ok := chatsInterlocutors[chats[i].ID]
+		if !ok {
+			continue
+		}
+
+		chats[i].InterlocutorID = &interlocutorID
+		chats[i].Name = infos[interlocutorID].DisplayName()
 	}
 
 	return chats, nil
@@ -244,11 +265,34 @@ func (s *Service) DeleteChat(ctx context.Context, chatID uuid.UUID, requesterID 
 		return fmt.Errorf("get chat %v user ids: %w", chatID, err)
 	}
 
+	mediaLinks, err := s.chatRepository.GetChatMediaLinks(ctx, chatID)
+	if err != nil {
+		return fmt.Errorf("get chat %v media links: %w", chatID, err)
+	}
+
 	err = s.chatRepository.DeleteChat(ctx, chatID)
 	if err != nil {
 		return fmt.Errorf("delete chat %v: %w", chatID, err)
 	}
 	slog.DebugContext(ctx, "chat_deleted", "chat_id", chatID)
+
+	if s.media != nil {
+		detached := make(map[uuid.UUID]struct{})
+		for _, link := range mediaLinks {
+			if _, ok := detached[link.MessageID]; ok {
+				continue
+			}
+			detached[link.MessageID] = struct{}{}
+
+			if err := s.media.Detach(ctx, link.MessageID); err != nil {
+				slog.WarnContext(ctx, "chat_media_detach_failed",
+					"chat_id", chatID,
+					"message_id", link.MessageID,
+					"error", err,
+				)
+			}
+		}
+	}
 
 	audit.Success(
 		ctx,

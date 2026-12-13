@@ -9,8 +9,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 
-	"github.com/kkonst40/chat-service/internal/config"
-	"github.com/kkonst40/chat-service/internal/testutil"
+	"github.com/kkonst40/svc-chat/internal/config"
+	"github.com/kkonst40/svc-chat/internal/testutil"
 )
 
 const (

@@ -79,7 +79,7 @@ func TestNewDevWritesText(t *testing.T) {
 	log.Info("hello", "answer", 42)
 
 	output := buf.String()
-	require.Contains(t, output, "service=chat-service")
+	require.Contains(t, output, "service=svc-chat")
 	require.False(t, strings.HasPrefix(strings.TrimSpace(output), "{"))
 }
 

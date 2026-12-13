@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/kkonst40/chat-service/internal/api/requestinfo"
+	"github.com/kkonst40/svc-chat/internal/api/requestinfo"
 )
 
 func WriteJSON(ctx context.Context, w http.ResponseWriter, statusCode int, body any) {

@@ -33,6 +33,19 @@ type CreateMsgEvent struct {
 	Text          string                 `json:"text"`
 	ReplyTo       *ReplyToMsgEvent       `json:"reply_to,omitempty"`
 	ForwardedFrom *ForwardedFromMsgEvent `json:"forwarded_from,omitempty"`
+	Attachments   []AttachmentMsgEvent   `json:"attachments,omitempty"`
+}
+
+type AttachmentMsgEvent struct {
+	ID          uuid.UUID `json:"id"`
+	Kind        string    `json:"kind"`
+	FileName    string    `json:"file_name"`
+	Width       int       `json:"width"`
+	Height      int       `json:"height"`
+	ContentType string    `json:"content_type"`
+	Size        int64     `json:"size"`
+	URL         string    `json:"url"`
+	ThumbURL    string    `json:"thumb_url"`
 }
 
 type ReplyToMsgEvent struct {

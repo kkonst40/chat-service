@@ -17,13 +17,13 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 
-	apihandler "github.com/kkonst40/chat-service/internal/api/handler"
-	"github.com/kkonst40/chat-service/internal/api/limit/ratelimiter"
-	"github.com/kkonst40/chat-service/internal/api/requestinfo"
-	"github.com/kkonst40/chat-service/internal/config"
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
-	"github.com/kkonst40/chat-service/internal/observability/logger"
-	"github.com/kkonst40/chat-service/internal/service/auth"
+	apihandler "github.com/kkonst40/svc-chat/internal/api/handler"
+	"github.com/kkonst40/svc-chat/internal/api/limit/ratelimiter"
+	"github.com/kkonst40/svc-chat/internal/api/requestinfo"
+	"github.com/kkonst40/svc-chat/internal/config"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/observability/logger"
+	"github.com/kkonst40/svc-chat/internal/service/auth"
 )
 
 func captureDefaultLogger(t *testing.T) *bytes.Buffer {

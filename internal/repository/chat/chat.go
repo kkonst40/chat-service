@@ -3,13 +3,14 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/repository"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/repository"
 )
 
 type Repository struct {
@@ -37,7 +38,7 @@ func (r *Repository) GetChat(ctx context.Context, chatID uuid.UUID) (model.Chat,
 		&chat.LastMessageAt,
 	)
 
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return model.Chat{}, repository.ErrNotFound
 	}
 	if err != nil {
@@ -231,6 +232,38 @@ func (r *Repository) UpdateChatName(ctx context.Context, chatID uuid.UUID, name 
 	}
 
 	return nil
+}
+
+func (r *Repository) GetChatMediaLinks(
+	ctx context.Context,
+	chatID uuid.UUID,
+) ([]model.ChatMediaLink, error) {
+	const query = `
+		SELECT m.id, ma.media_id
+		FROM messages m
+		JOIN message_attachments ma ON ma.message_id = m.id
+		WHERE m.chat_id = $1
+	`
+
+	rows, err := r.db.Query(ctx, query, chatID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+	}
+	defer rows.Close()
+
+	links := make([]model.ChatMediaLink, 0)
+	for rows.Next() {
+		var link model.ChatMediaLink
+		if err := rows.Scan(&link.MessageID, &link.MediaID); err != nil {
+			return nil, fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+		}
+		links = append(links, link)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+	}
+
+	return links, nil
 }
 
 func (r *Repository) DeleteChat(ctx context.Context, chatID uuid.UUID) error {

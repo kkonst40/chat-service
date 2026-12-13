@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/go-playground/validator/v10"
-	"github.com/kkonst40/chat-service/internal/config"
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/config"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
 )
 
 // RequestValidator combines DTO validation with the request-body size limit.

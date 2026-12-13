@@ -4,21 +4,23 @@ import (
 	"net/http"
 	"time"
 
-	chathandler "github.com/kkonst40/chat-service/internal/api/handler/chat"
-	chatuserhandler "github.com/kkonst40/chat-service/internal/api/handler/chatuser"
-	messagehandler "github.com/kkonst40/chat-service/internal/api/handler/message"
-	wshandler "github.com/kkonst40/chat-service/internal/api/handler/ws"
-	wstickethandler "github.com/kkonst40/chat-service/internal/api/handler/wsticket"
-	"github.com/kkonst40/chat-service/internal/api/limit/ratelimiter"
-	"github.com/kkonst40/chat-service/internal/api/middleware"
-	"github.com/kkonst40/chat-service/internal/config"
-	"github.com/kkonst40/chat-service/internal/service/auth"
+	chathandler "github.com/kkonst40/svc-chat/internal/api/handler/chat"
+	chatuserhandler "github.com/kkonst40/svc-chat/internal/api/handler/chatuser"
+	mediahandler "github.com/kkonst40/svc-chat/internal/api/handler/media"
+	messagehandler "github.com/kkonst40/svc-chat/internal/api/handler/message"
+	wshandler "github.com/kkonst40/svc-chat/internal/api/handler/ws"
+	wstickethandler "github.com/kkonst40/svc-chat/internal/api/handler/wsticket"
+	"github.com/kkonst40/svc-chat/internal/api/limit/ratelimiter"
+	"github.com/kkonst40/svc-chat/internal/api/middleware"
+	"github.com/kkonst40/svc-chat/internal/config"
+	"github.com/kkonst40/svc-chat/internal/service/auth"
 )
 
 func NewRouter(
 	chatHandler *chathandler.Handler,
 	chatUserHandler *chatuserhandler.Handler,
 	messageHandler *messagehandler.Handler,
+	mediaHandler *mediahandler.Handler,
 	wsHandler *wshandler.Handler,
 	wsTicketHandler *wstickethandler.Handler,
 	tokenValidator *auth.TokenValidator,
@@ -45,6 +47,7 @@ func NewRouter(
 	router.HandleFunc("POST /chats/{chatId}/messages/forward", messageHandler.ForwardMessage)
 	router.HandleFunc("PUT /messages/{msgId}", messageHandler.UpdateMessage)
 	router.HandleFunc("DELETE /messages/{msgId}", messageHandler.DeleteMessage)
+	router.HandleFunc("GET /media/{mediaId}", mediaHandler.Get)
 
 	httpStack := middleware.CreateStack(
 		middleware.Logger,

@@ -5,29 +5,32 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/kkonst40/chat-service/internal/adapter/sso"
-	"github.com/kkonst40/chat-service/internal/api"
-	"github.com/kkonst40/chat-service/internal/api/handler"
-	chathandler "github.com/kkonst40/chat-service/internal/api/handler/chat"
-	chatuserhandler "github.com/kkonst40/chat-service/internal/api/handler/chatuser"
-	messagehandler "github.com/kkonst40/chat-service/internal/api/handler/message"
-	wshandler "github.com/kkonst40/chat-service/internal/api/handler/ws"
-	wstickethandler "github.com/kkonst40/chat-service/internal/api/handler/wsticket"
-	"github.com/kkonst40/chat-service/internal/api/limit/conntracker"
-	"github.com/kkonst40/chat-service/internal/api/limit/ratelimiter"
-	"github.com/kkonst40/chat-service/internal/config"
-	pb "github.com/kkonst40/chat-service/internal/gen/user"
-	"github.com/kkonst40/chat-service/internal/hub"
-	chatrepo "github.com/kkonst40/chat-service/internal/repository/chat"
-	chatuserrepo "github.com/kkonst40/chat-service/internal/repository/chatuser"
-	messagerepo "github.com/kkonst40/chat-service/internal/repository/message"
-	"github.com/kkonst40/chat-service/internal/service/auth"
-	"github.com/kkonst40/chat-service/internal/service/cache"
-	chatservice "github.com/kkonst40/chat-service/internal/service/chat"
-	chatuserservice "github.com/kkonst40/chat-service/internal/service/chatuser"
-	"github.com/kkonst40/chat-service/internal/service/dispatcher"
-	"github.com/kkonst40/chat-service/internal/service/eventbus"
-	messageservice "github.com/kkonst40/chat-service/internal/service/message"
+	"github.com/kkonst40/svc-chat/internal/adapter/media"
+	"github.com/kkonst40/svc-chat/internal/adapter/profile"
+	"github.com/kkonst40/svc-chat/internal/api"
+	"github.com/kkonst40/svc-chat/internal/api/handler"
+	chathandler "github.com/kkonst40/svc-chat/internal/api/handler/chat"
+	chatuserhandler "github.com/kkonst40/svc-chat/internal/api/handler/chatuser"
+	mediahandler "github.com/kkonst40/svc-chat/internal/api/handler/media"
+	messagehandler "github.com/kkonst40/svc-chat/internal/api/handler/message"
+	wshandler "github.com/kkonst40/svc-chat/internal/api/handler/ws"
+	wstickethandler "github.com/kkonst40/svc-chat/internal/api/handler/wsticket"
+	"github.com/kkonst40/svc-chat/internal/api/limit/conntracker"
+	"github.com/kkonst40/svc-chat/internal/api/limit/ratelimiter"
+	"github.com/kkonst40/svc-chat/internal/config"
+	pb "github.com/kkonst40/svc-chat/internal/gen/profile"
+	"github.com/kkonst40/svc-chat/internal/hub"
+	chatrepo "github.com/kkonst40/svc-chat/internal/repository/chat"
+	chatuserrepo "github.com/kkonst40/svc-chat/internal/repository/chatuser"
+	messagerepo "github.com/kkonst40/svc-chat/internal/repository/message"
+	"github.com/kkonst40/svc-chat/internal/service/auth"
+	"github.com/kkonst40/svc-chat/internal/service/cache"
+	chatservice "github.com/kkonst40/svc-chat/internal/service/chat"
+	chatmediaservice "github.com/kkonst40/svc-chat/internal/service/chatmedia"
+	chatuserservice "github.com/kkonst40/svc-chat/internal/service/chatuser"
+	"github.com/kkonst40/svc-chat/internal/service/dispatcher"
+	"github.com/kkonst40/svc-chat/internal/service/eventbus"
+	messageservice "github.com/kkonst40/svc-chat/internal/service/message"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
@@ -54,7 +57,7 @@ func New(cfg *config.Config) (*App, error) {
 	slog.Info("repositories_initialized")
 
 	conn, err := grpc.NewClient(
-		cfg.SSOAddress,
+		cfg.ProfileAddress,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	)
 	if err != nil {
@@ -62,8 +65,9 @@ func New(cfg *config.Config) (*App, error) {
 	}
 
 	var (
-		userLoginCache = cache.NewRedisUserLoginCache(redisClient, time.Duration(cfg.LoginCacheTTLHours)*time.Hour)
-		ssoClient      = sso.NewClient(pb.NewUserServiceClient(conn))
+		userInfoCache  = cache.NewRedisUserInfoCache(redisClient, time.Duration(cfg.UserInfoCacheTTLHours)*time.Hour)
+		profileClient  = profile.NewClient(pb.NewProfileServiceClient(conn))
+		mediaClient    = media.NewClient(cfg.MediaURL, cfg.MediaInternalToken, time.Duration(cfg.MediaTimeoutSeconds)*time.Second)
 		wsHub          = hub.NewHub()
 		dispatcher     = dispatcher.New(wsHub, chatUserRepo)
 		tokenValidator = auth.NewTokenValidator(cfg)
@@ -72,22 +76,24 @@ func New(cfg *config.Config) (*App, error) {
 		connTracker    = conntracker.New(cfg.WSConnsPerIP)
 	)
 
-	eventConsumer := eventbus.NewConsumer(cfg, userLoginCache)
+	eventConsumer := eventbus.NewConsumer(cfg, userInfoCache)
 
 	var (
-		chatUserService = chatuserservice.New(chatUserRepo, chatRepo, dispatcher, ssoClient, userLoginCache)
-		chatService     = chatservice.New(chatRepo, chatUserService, dispatcher)
-		messageService  = messageservice.New(messageRepo, chatService, chatUserService, dispatcher, 4096)
+		chatUserService  = chatuserservice.New(chatUserRepo, chatRepo, dispatcher, profileClient, userInfoCache)
+		chatService      = chatservice.New(chatRepo, chatUserService, dispatcher, mediaClient)
+		messageService   = messageservice.New(messageRepo, chatService, chatUserService, dispatcher, 4096, mediaClient)
+		chatMediaService = chatmediaservice.New(messageRepo, mediaClient)
 	)
 	slog.Info("services_initialized")
 
 	var (
-		validator       = handler.NewValidatorWithMaxBodyBytes(cfg.MaxRequestBodyBytes)
-		chatUserHandler = chatuserhandler.New(chatUserService, validator)
-		chatHandler     = chathandler.New(chatService, validator)
-		messageHandler  = messagehandler.New(messageService, validator)
-		wsHandler       = wshandler.New(wsHub, connTracker)
-		wsTicketHandler = wstickethandler.New(ticketStore)
+		validator        = handler.NewValidatorWithMaxBodyBytes(cfg.MaxRequestBodyBytes)
+		chatUserHandler  = chatuserhandler.New(chatUserService, validator)
+		chatHandler      = chathandler.New(chatService, validator)
+		messageHandler   = messagehandler.New(messageService, validator)
+		chatMediaHandler = mediahandler.New(chatMediaService)
+		wsHandler        = wshandler.New(wsHub, connTracker)
+		wsTicketHandler  = wstickethandler.New(ticketStore)
 	)
 	slog.Info("handlers_initialized")
 
@@ -95,6 +101,7 @@ func New(cfg *config.Config) (*App, error) {
 		chatHandler,
 		chatUserHandler,
 		messageHandler,
+		chatMediaHandler,
 		wsHandler,
 		wsTicketHandler,
 		tokenValidator,

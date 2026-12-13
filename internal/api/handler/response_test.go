@@ -13,8 +13,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
-	"github.com/kkonst40/chat-service/internal/observability/logger"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/observability/logger"
 )
 
 func TestWriteErrorFallbackLogsSanitizedError(t *testing.T) {

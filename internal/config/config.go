@@ -47,10 +47,13 @@ type Config struct {
 	Env                   string
 	LogLevel              string
 	Port                  string
-	SSOAddress            string
+	ProfileAddress        string
+	MediaURL              string
+	MediaInternalToken    string
+	MediaTimeoutSeconds   int
 	RequestTimeoutSeconds int
 	MaxRequestBodyBytes   int64
-	LoginCacheTTLHours    int
+	UserInfoCacheTTLHours int
 	WSConnsPerIP          int
 	WSTicketTTLSeconds    int
 	JWT                   JWTConfig
@@ -132,10 +135,13 @@ func Load() (*Config, error) {
 		Env:                   getEnvString("ENV"),
 		LogLevel:              os.Getenv("LOG_LEVEL"),
 		Port:                  getEnvString("PORT"),
-		SSOAddress:            getEnvString("SSO_URL"),
+		ProfileAddress:        getEnvString("PROFILE_GRPC_URL"),
+		MediaURL:              getEnvString("MEDIA_URL"),
+		MediaInternalToken:    getEnvString("MEDIA_INTERNAL_TOKEN"),
+		MediaTimeoutSeconds:   getOptionalEnvInt("MEDIA_TIMEOUT", 30),
 		RequestTimeoutSeconds: getEnvInt("REQUEST_TIMEOUT"),
 		MaxRequestBodyBytes:   getOptionalEnvInt64("MAX_REQUEST_BODY_BYTES", DefaultMaxRequestBodyBytes),
-		LoginCacheTTLHours:    getEnvInt("LOGIN_CACHE_TTL"),
+		UserInfoCacheTTLHours: getEnvInt("LOGIN_CACHE_TTL"),
 		WSConnsPerIP:          getEnvInt("WSCONNS_PER_IP"),
 		WSTicketTTLSeconds:    getOptionalEnvInt("WS_TICKET_TTL_SECONDS", 30),
 		JWT: JWTConfig{
@@ -181,6 +187,15 @@ func Load() (*Config, error) {
 
 	if cfg.MaxRequestBodyBytes <= 0 {
 		errInvalidValue := fmt.Errorf("MAX_REQUEST_BODY_BYTES must be greater than zero")
+		if errResult == nil {
+			errResult = errInvalidValue
+		} else {
+			errResult = fmt.Errorf("%w; %w", errResult, errInvalidValue)
+		}
+	}
+
+	if cfg.MediaTimeoutSeconds <= 0 {
+		errInvalidValue := fmt.Errorf("MEDIA_TIMEOUT must be greater than zero")
 		if errResult == nil {
 			errResult = errInvalidValue
 		} else {

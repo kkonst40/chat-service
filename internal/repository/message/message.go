@@ -10,8 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/repository"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/repository"
 )
 
 type Repository struct {
@@ -46,7 +46,7 @@ func (r *Repository) GetMessage(ctx context.Context, msgID uuid.UUID) (model.Mes
 		&forwardedFromUserID,
 	)
 
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return model.Message{}, repository.ErrNotFound
 	}
 	if err != nil {
@@ -143,6 +143,69 @@ func (r *Repository) GetChatMessages(ctx context.Context, chatID uuid.UUID, from
 	return messages, nil
 }
 
+func (r *Repository) GetAttachments(
+	ctx context.Context,
+	messageIDs []uuid.UUID,
+) (map[uuid.UUID][]model.Attachment, error) {
+	if len(messageIDs) == 0 {
+		return map[uuid.UUID][]model.Attachment{}, nil
+	}
+
+	const query = `
+		SELECT message_id, media_id, position
+		FROM message_attachments
+		WHERE message_id = ANY($1)
+		ORDER BY message_id, position
+	`
+
+	rows, err := r.db.Query(ctx, query, messageIDs)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+	}
+	defer rows.Close()
+
+	result := make(map[uuid.UUID][]model.Attachment, len(messageIDs))
+	for rows.Next() {
+		var (
+			messageID uuid.UUID
+			mediaID   uuid.UUID
+			position  int
+		)
+		if err := rows.Scan(&messageID, &mediaID, &position); err != nil {
+			return nil, fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+		}
+		result[messageID] = append(result[messageID], model.Attachment{ID: mediaID})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+	}
+
+	return result, nil
+}
+
+func (r *Repository) UserHasMediaAccess(
+	ctx context.Context,
+	mediaID uuid.UUID,
+	userID uuid.UUID,
+) (bool, error) {
+	const query = `
+		SELECT EXISTS (
+			SELECT 1
+			FROM message_attachments ma
+			JOIN messages m ON m.id = ma.message_id
+			JOIN chatusers cu ON cu.chat_id = m.chat_id
+			WHERE ma.media_id = $1 AND cu.user_id = $2
+		)
+	`
+
+	var exists bool
+	if err := r.db.QueryRow(ctx, query, mediaID, userID).Scan(&exists); err != nil {
+		return false, fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+	}
+
+	return exists, nil
+}
+
 func (r *Repository) CreateMessage(ctx context.Context, msg *model.Message) error {
 	const msgQuery = `
 		INSERT INTO messages (
@@ -194,6 +257,16 @@ func (r *Repository) CreateMessage(ctx context.Context, msg *model.Message) erro
 		}
 
 		return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+	}
+
+	const attachmentQuery = `
+		INSERT INTO message_attachments (message_id, media_id, position)
+		VALUES ($1, $2, $3)
+	`
+	for position, attachment := range msg.Attachments {
+		if _, err := tx.Exec(ctx, attachmentQuery, msg.ID, attachment.ID, position); err != nil {
+			return fmt.Errorf("%w: %w", repository.ErrDatabase, err)
+		}
 	}
 
 	res, err := tx.Exec(ctx, chatQuery, msg.CreatedAt, msg.ChatID)

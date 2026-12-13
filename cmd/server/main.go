@@ -9,9 +9,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kkonst40/chat-service/internal/app"
-	"github.com/kkonst40/chat-service/internal/config"
-	"github.com/kkonst40/chat-service/internal/observability/logger"
+	"github.com/kkonst40/svc-chat/internal/app"
+	"github.com/kkonst40/svc-chat/internal/config"
+	"github.com/kkonst40/svc-chat/internal/observability/logger"
 )
 
 func main() {

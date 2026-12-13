@@ -9,11 +9,11 @@ import (
 	"strings"
 	"uuid"
 
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
-	"github.com/kkonst40/chat-service/internal/domain/event"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/observability/audit"
-	"github.com/kkonst40/chat-service/internal/repository"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/domain/event"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/observability/audit"
+	"github.com/kkonst40/svc-chat/internal/repository"
 )
 
 const (
@@ -25,13 +25,13 @@ type Service struct {
 	chatUserRepository ChatUserRepository
 	chatRepository     ChatRepository
 	dispatcher         Dispatcher
-	ssoClient          SSOClient
-	loginCache         UserLoginCache
+	profileClient      ProfileClient
+	userInfoCache      UserInfoCache
 }
 
-type UserLoginCache interface {
-	GetUserLogins(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]string, error)
-	SetUserLogins(ctx context.Context, logins map[uuid.UUID]string) error
+type UserInfoCache interface {
+	GetUserInfos(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]model.UserInfo, error)
+	UpsertUserInfos(ctx context.Context, infos map[uuid.UUID]model.UserInfo) error
 }
 
 type ChatUserRepository interface {
@@ -49,9 +49,9 @@ type ChatRepository interface {
 	GetChat(ctx context.Context, chatID uuid.UUID) (model.Chat, error)
 }
 
-type SSOClient interface {
-	GetUsersLogins(ctx context.Context, userIDs []uuid.UUID) ([]model.UserInfo, error)
-	GetUsersIDs(ctx context.Context, userLogins []string) ([]model.UserInfo, error)
+type ProfileClient interface {
+	GetUsersByIDs(ctx context.Context, userIDs []uuid.UUID) ([]model.UserInfo, error)
+	GetUsersByLogins(ctx context.Context, userLogins []string) ([]model.UserInfo, error)
 }
 
 type Dispatcher interface {
@@ -62,15 +62,15 @@ func New(
 	chatUserRepository ChatUserRepository,
 	chatRepository ChatRepository,
 	dispatcher Dispatcher,
-	ssoClient SSOClient,
-	loginCache UserLoginCache,
+	profileClient ProfileClient,
+	userInfoCache UserInfoCache,
 ) *Service {
 	return &Service{
 		chatUserRepository: chatUserRepository,
 		chatRepository:     chatRepository,
 		dispatcher:         dispatcher,
-		ssoClient:          ssoClient,
-		loginCache:         loginCache,
+		profileClient:      profileClient,
+		userInfoCache:      userInfoCache,
 	}
 }
 
@@ -187,11 +187,9 @@ func (s *Service) AddChatUsers(ctx context.Context, chatID uuid.UUID, userNames 
 	}
 
 	toAdd := make([]uuid.UUID, 0, len(names))
-	loginByID := make(map[uuid.UUID]string, len(names))
 	seenIDs := make(map[uuid.UUID]struct{}, len(names))
 	for _, name := range names {
 		userID := userIDsMap[name]
-		loginByID[userID] = name
 
 		if userID == requesterID {
 			continue
@@ -229,9 +227,14 @@ func (s *Service) AddChatUsers(ctx context.Context, chatID uuid.UUID, userNames 
 		)
 	}
 
-	requesterLogins, err := s.GetUserLogins(ctx, []uuid.UUID{requesterID})
+	requesterInfos, err := s.GetUserInfos(ctx, []uuid.UUID{requesterID})
 	if err != nil {
-		return fmt.Errorf("get requester %v login before adding users: %w", requesterID, err)
+		return fmt.Errorf("get requester %v info before adding users: %w", requesterID, err)
+	}
+
+	addedInfos, err := s.GetUserInfos(ctx, toAdd)
+	if err != nil {
+		return fmt.Errorf("get added users info before adding to chat %v: %w", chatID, err)
 	}
 
 	addedUserIDs, err := s.chatUserRepository.AddChatUsers(ctx, chatID, toAdd)
@@ -261,9 +264,9 @@ func (s *Service) AddChatUsers(ctx context.Context, chatID uuid.UUID, userNames 
 			ChatID: chatID,
 			Payload: event.CreateChatUserEvent{
 				UserID:      requesterID,
-				UserName:    requesterLogins[requesterID],
+				UserName:    requesterInfos[requesterID].DisplayName(),
 				NewUserID:   addedUserID,
-				NewUserName: loginByID[addedUserID],
+				NewUserName: addedInfos[addedUserID].DisplayName(),
 			},
 		}, recipientIDs...)
 	}
@@ -392,9 +395,9 @@ func (s *Service) deleteChatUserAndPublish(ctx context.Context, chatID, userID, 
 	userIDs = appendUniqueUserID(userIDs, userID)
 	userIDs = appendUniqueUserID(userIDs, requesterID)
 
-	logins, err := s.GetUserLogins(ctx, []uuid.UUID{requesterID, userID})
+	infos, err := s.GetUserInfos(ctx, []uuid.UUID{requesterID, userID})
 	if err != nil {
-		return fmt.Errorf("get user logins before delete from chat %v: %w", chatID, err)
+		return fmt.Errorf("get user infos before delete from chat %v: %w", chatID, err)
 	}
 
 	err = s.chatUserRepository.DeleteChatUser(ctx, chatID, userID)
@@ -426,9 +429,9 @@ func (s *Service) deleteChatUserAndPublish(ctx context.Context, chatID, userID, 
 		ChatID: chatID,
 		Payload: event.DeleteChatUserEvent{
 			UserID:          requesterID,
-			UserName:        logins[requesterID],
+			UserName:        infos[requesterID].DisplayName(),
 			DeletedUserID:   userID,
-			DeletedUserName: logins[userID],
+			DeletedUserName: infos[userID].DisplayName(),
 		},
 	}, userIDs...)
 
@@ -548,36 +551,30 @@ func (s *Service) GetPersonalChatsInterlocutors(ctx context.Context, userID uuid
 	return chatsInterlocutors, nil
 }
 
-func (s *Service) GetUserLogins(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]string, error) {
+func (s *Service) GetUserInfos(
+	ctx context.Context,
+	userIDs []uuid.UUID,
+) (map[uuid.UUID]model.UserInfo, error) {
 	userIDs = unique(userIDs)
-	result := make(map[uuid.UUID]string, len(userIDs))
+	result := make(map[uuid.UUID]model.UserInfo, len(userIDs))
 
-	if s.loginCache == nil {
-		userInfos, err := s.ssoClient.GetUsersLogins(ctx, userIDs)
-		if err != nil {
-			return nil, fmt.Errorf("%w: sso service (GetUsersLogins): %w", errs.ErrExternalService, err)
-		}
-
-		for _, userInfo := range userInfos {
-			result[userInfo.ID] = userInfo.Login
-		}
-
-		return result, nil
+	if s.userInfoCache == nil {
+		return s.fetchUserInfos(ctx, userIDs)
 	}
 
-	cachedLogins, err := s.loginCache.GetUserLogins(ctx, userIDs)
+	cachedInfos, err := s.userInfoCache.GetUserInfos(ctx, userIDs)
 	if err != nil {
-		slog.WarnContext(ctx, "user_login_cache_get_failed", "error", err)
-		cachedLogins = map[uuid.UUID]string{}
+		slog.WarnContext(ctx, "user_info_cache_get_failed", "error", err)
+		cachedInfos = map[uuid.UUID]model.UserInfo{}
 	}
 
-	slog.DebugContext(ctx, "user_logins_cache_hit", "count", len(cachedLogins))
+	slog.DebugContext(ctx, "user_infos_cache_hit", "count", len(cachedInfos))
 
-	maps.Copy(result, cachedLogins)
+	maps.Copy(result, cachedInfos)
 
 	missingIDs := make([]uuid.UUID, 0, len(userIDs))
 	for _, id := range userIDs {
-		if _, ok := cachedLogins[id]; !ok {
+		if _, ok := cachedInfos[id]; !ok {
 			missingIDs = append(missingIDs, id)
 		}
 	}
@@ -586,19 +583,37 @@ func (s *Service) GetUserLogins(ctx context.Context, userIDs []uuid.UUID) (map[u
 		return result, nil
 	}
 
-	userInfos, err := s.ssoClient.GetUsersLogins(ctx, missingIDs)
+	fetched, err := s.fetchUserInfos(ctx, missingIDs)
 	if err != nil {
-		return nil, fmt.Errorf("%w: sso service (GetUsersLogins): %w", errs.ErrExternalService, err)
+		return nil, err
 	}
 
-	toCache := make(map[uuid.UUID]string, len(userInfos))
+	toCache := make(map[uuid.UUID]model.UserInfo, len(fetched))
+	for id, info := range fetched {
+		result[id] = info
+		toCache[id] = info
+	}
+
+	if err := s.userInfoCache.UpsertUserInfos(ctx, toCache); err != nil {
+		slog.WarnContext(ctx, "user_info_cache_set_failed", "error", err)
+	}
+
+	return result, nil
+}
+
+func (s *Service) fetchUserInfos(
+	ctx context.Context,
+	userIDs []uuid.UUID,
+) (map[uuid.UUID]model.UserInfo, error) {
+	result := make(map[uuid.UUID]model.UserInfo, len(userIDs))
+
+	userInfos, err := s.profileClient.GetUsersByIDs(ctx, userIDs)
+	if err != nil {
+		return nil, fmt.Errorf("%w: profile service (GetUsersByIDs): %w", errs.ErrExternalService, err)
+	}
+
 	for _, userInfo := range userInfos {
-		result[userInfo.ID] = userInfo.Login
-		toCache[userInfo.ID] = userInfo.Login
-	}
-
-	if err := s.loginCache.SetUserLogins(ctx, toCache); err != nil {
-		slog.WarnContext(ctx, "user_login_cache_set_failed", "error", err)
+		result[userInfo.ID] = userInfo
 	}
 
 	return result, nil
@@ -608,9 +623,9 @@ func (s *Service) GetUserIDs(ctx context.Context, userLogins []string) (map[stri
 	userLogins = unique(userLogins)
 	result := make(map[string]uuid.UUID, len(userLogins))
 
-	userInfos, err := s.ssoClient.GetUsersIDs(ctx, userLogins)
+	userInfos, err := s.profileClient.GetUsersByLogins(ctx, userLogins)
 	if err != nil {
-		return nil, fmt.Errorf("%w: sso service (GetUsersIDs): %w", errs.ErrExternalService, err)
+		return nil, fmt.Errorf("%w: profile service (GetUsersByLogins): %w", errs.ErrExternalService, err)
 	}
 
 	for _, userInfo := range userInfos {

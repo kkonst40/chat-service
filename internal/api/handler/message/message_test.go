@@ -10,11 +10,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	apihandler "github.com/kkonst40/chat-service/internal/api/handler"
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/service/auth"
-	"github.com/kkonst40/chat-service/internal/testutil"
+	apihandler "github.com/kkonst40/svc-chat/internal/api/handler"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/service/auth"
+	"github.com/kkonst40/svc-chat/internal/testutil"
 )
 
 type fakeMessageService struct {
@@ -33,6 +33,7 @@ type fakeMessageService struct {
 
 	lastReplyToMessageID *uuid.UUID
 	lastSourceMessageID  uuid.UUID
+	lastAttachmentIDs    []uuid.UUID
 }
 
 func (s *fakeMessageService) GetChatMessages(
@@ -49,10 +50,20 @@ func (s *fakeMessageService) GetChatMessages(
 	return s.messages, s.messagesErr
 }
 
-func (s *fakeMessageService) CreateMessage(_ context.Context, userID, _ uuid.UUID, text string, replyToMessageID *uuid.UUID) (*model.Message, error) {
+func (s *fakeMessageService) CreateMessage(
+	_ context.Context,
+	userID uuid.UUID,
+	_ uuid.UUID,
+	text string,
+	replyToMessageID *uuid.UUID,
+	attachmentIDs ...[]uuid.UUID,
+) (*model.Message, error) {
 	s.lastUserID = userID
 	s.lastText = text
 	s.lastReplyToMessageID = replyToMessageID
+	if len(attachmentIDs) > 0 {
+		s.lastAttachmentIDs = attachmentIDs[0]
+	}
 	return &model.Message{}, s.createErr
 }
 
@@ -220,7 +231,10 @@ func TestCreateMessage_Validation(t *testing.T) {
 	}{
 		{name: "malformed JSON", body: `{`},
 		{name: "unknown field", body: `{"text":"hello","extra":1}`},
-		{name: "missing text", body: `{}`},
+		{
+			name: "too many attachments",
+			body: `{"text":"","attachment_ids":["018f95a6-8d28-7000-8000-000000000001","018f95a6-8d28-7000-8000-000000000002","018f95a6-8d28-7000-8000-000000000003","018f95a6-8d28-7000-8000-000000000004","018f95a6-8d28-7000-8000-000000000005","018f95a6-8d28-7000-8000-000000000006"]}`,
+		},
 	}
 
 	for _, tt := range tests {

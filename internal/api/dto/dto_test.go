@@ -4,13 +4,14 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/kkonst40/chat-service/internal/api/dto"
-	"github.com/kkonst40/chat-service/internal/api/handler"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/testutil"
+	"github.com/kkonst40/svc-chat/internal/api/dto"
+	"github.com/kkonst40/svc-chat/internal/api/handler"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/testutil"
 )
 
 func TestChatResponseJSONTags(t *testing.T) {
@@ -28,6 +29,20 @@ func TestChatResponseJSONTags(t *testing.T) {
 	for _, key := range []string{"id", "name", "is_group", "last_message_at"} {
 		require.Contains(t, got, key)
 	}
+}
+
+func TestChatResponseInterlocutorID(t *testing.T) {
+	interlocutorID := testutil.OtherUserID
+	data, err := json.Marshal(dto.GetChatResponse{
+		ID:             testutil.ChatID,
+		Name:           "bob",
+		InterlocutorID: &interlocutorID,
+	})
+	require.NoError(t, err)
+
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(data, &got))
+	require.Equal(t, interlocutorID.String(), got["interlocutor_id"])
 }
 
 func TestChatsResponseEmptySliceIsArray(t *testing.T) {
@@ -118,8 +133,14 @@ func TestRequestValidation(t *testing.T) {
 			value: dto.CreateMessageRequest{Text: "hello"},
 		},
 		{
-			name:    "empty message",
-			value:   dto.CreateMessageRequest{},
+			name:  "empty message is valid at DTO level",
+			value: dto.CreateMessageRequest{},
+		},
+		{
+			name: "too many attachments",
+			value: dto.CreateMessageRequest{
+				AttachmentIDs: make([]uuid.UUID, 6),
+			},
 			wantErr: true,
 		},
 		{
@@ -156,14 +177,16 @@ func TestRequestValidation(t *testing.T) {
 
 func TestChatUserResponseJSONTags(t *testing.T) {
 	data, err := json.Marshal(dto.GetChatUserResponse{
-		ID:     testutil.UserID,
-		ChatID: testutil.ChatID,
-		Role:   string(model.Owner),
+		ID:       testutil.UserID,
+		ChatID:   testutil.ChatID,
+		UserName: "alice",
+		Role:     string(model.Owner),
 	})
 	require.NoError(t, err)
 
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(data, &got))
 	require.Equal(t, "owner", got["role"])
+	require.Equal(t, "alice", got["user_name"])
 	require.Equal(t, testutil.ChatID.String(), got["chat_id"])
 }

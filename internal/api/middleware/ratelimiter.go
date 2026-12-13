@@ -3,10 +3,10 @@ package middleware
 import (
 	"net/http"
 
-	"github.com/kkonst40/chat-service/internal/api/handler"
-	"github.com/kkonst40/chat-service/internal/api/limit/ratelimiter"
-	"github.com/kkonst40/chat-service/internal/api/requestinfo"
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/api/handler"
+	"github.com/kkonst40/svc-chat/internal/api/limit/ratelimiter"
+	"github.com/kkonst40/svc-chat/internal/api/requestinfo"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
 )
 
 func LimitRate(limiter *ratelimiter.IPRateLimiter) Middleware {

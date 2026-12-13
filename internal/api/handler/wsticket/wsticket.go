@@ -7,8 +7,8 @@ package wsticket
 import (
 	"net/http"
 
-	"github.com/kkonst40/chat-service/internal/api/handler"
-	"github.com/kkonst40/chat-service/internal/service/auth"
+	"github.com/kkonst40/svc-chat/internal/api/handler"
+	"github.com/kkonst40/svc-chat/internal/service/auth"
 )
 
 type Handler struct {

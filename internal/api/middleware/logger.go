@@ -8,8 +8,8 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/kkonst40/chat-service/internal/api/requestinfo"
-	"github.com/kkonst40/chat-service/internal/observability/logger"
+	"github.com/kkonst40/svc-chat/internal/api/requestinfo"
+	"github.com/kkonst40/svc-chat/internal/observability/logger"
 )
 
 func Logger(next http.Handler) http.Handler {

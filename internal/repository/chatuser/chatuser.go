@@ -10,8 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/repository"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/repository"
 )
 
 type Repository struct {
@@ -38,7 +38,7 @@ func (r *Repository) GetChatUser(ctx context.Context, chatID, userID uuid.UUID) 
 		&user.Role,
 	)
 
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return model.ChatUser{}, repository.ErrNotFound
 	}
 	if err != nil {
@@ -219,7 +219,7 @@ func (r *Repository) DeleteChatUser(ctx context.Context, chatID uuid.UUID, userI
 
 	var isGroup bool
 	err = tx.QueryRow(ctx, chatQuery, chatID).Scan(&isGroup)
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return repository.ErrNotFound
 	}
 	if err != nil {
@@ -228,7 +228,7 @@ func (r *Repository) DeleteChatUser(ctx context.Context, chatID uuid.UUID, userI
 
 	var role model.Role
 	err = tx.QueryRow(ctx, userQuery, userID, chatID).Scan(&role)
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return repository.ErrNotFound
 	}
 	if err != nil {

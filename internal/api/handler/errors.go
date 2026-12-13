@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
 )
 
 type errorResponse struct {

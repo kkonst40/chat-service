@@ -10,19 +10,20 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	apihandler "github.com/kkonst40/chat-service/internal/api/handler"
-	chathandler "github.com/kkonst40/chat-service/internal/api/handler/chat"
-	chatuserhandler "github.com/kkonst40/chat-service/internal/api/handler/chatuser"
-	messagehandler "github.com/kkonst40/chat-service/internal/api/handler/message"
-	wshandler "github.com/kkonst40/chat-service/internal/api/handler/ws"
-	wstickethandler "github.com/kkonst40/chat-service/internal/api/handler/wsticket"
-	"github.com/kkonst40/chat-service/internal/api/limit/conntracker"
-	"github.com/kkonst40/chat-service/internal/api/limit/ratelimiter"
-	"github.com/kkonst40/chat-service/internal/config"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/hub"
-	"github.com/kkonst40/chat-service/internal/service/auth"
-	"github.com/kkonst40/chat-service/internal/testutil"
+	apihandler "github.com/kkonst40/svc-chat/internal/api/handler"
+	chathandler "github.com/kkonst40/svc-chat/internal/api/handler/chat"
+	chatuserhandler "github.com/kkonst40/svc-chat/internal/api/handler/chatuser"
+	mediahandler "github.com/kkonst40/svc-chat/internal/api/handler/media"
+	messagehandler "github.com/kkonst40/svc-chat/internal/api/handler/message"
+	wshandler "github.com/kkonst40/svc-chat/internal/api/handler/ws"
+	wstickethandler "github.com/kkonst40/svc-chat/internal/api/handler/wsticket"
+	"github.com/kkonst40/svc-chat/internal/api/limit/conntracker"
+	"github.com/kkonst40/svc-chat/internal/api/limit/ratelimiter"
+	"github.com/kkonst40/svc-chat/internal/config"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/hub"
+	"github.com/kkonst40/svc-chat/internal/service/auth"
+	"github.com/kkonst40/svc-chat/internal/testutil"
 )
 
 type routerChatService struct{}
@@ -57,7 +58,14 @@ func (routerMessageService) GetChatMessages(context.Context, uuid.UUID, uuid.UUI
 	return []model.Message{}, nil
 }
 
-func (routerMessageService) CreateMessage(context.Context, uuid.UUID, uuid.UUID, string, *uuid.UUID) (*model.Message, error) {
+func (routerMessageService) CreateMessage(
+	context.Context,
+	uuid.UUID,
+	uuid.UUID,
+	string,
+	*uuid.UUID,
+	...[]uuid.UUID,
+) (*model.Message, error) {
 	return &model.Message{ID: testutil.MessageID}, nil
 }
 
@@ -73,10 +81,25 @@ func (routerMessageService) DeleteMessage(context.Context, uuid.UUID, uuid.UUID)
 	return nil
 }
 
+type routerMediaService struct{}
+
+func (routerMediaService) GetContent(
+	context.Context,
+	uuid.UUID,
+	uuid.UUID,
+	string,
+) (model.MediaContent, error) {
+	return model.MediaContent{}, nil
+}
+
 type routerChatUserService struct{}
 
 func (routerChatUserService) GetChatUsers(context.Context, uuid.UUID, uuid.UUID) ([]model.ChatUser, error) {
 	return []model.ChatUser{}, nil
+}
+
+func (routerChatUserService) GetUserInfos(context.Context, []uuid.UUID) (map[uuid.UUID]model.UserInfo, error) {
+	return map[uuid.UUID]model.UserInfo{}, nil
 }
 
 func (routerChatUserService) AddChatUsers(context.Context, uuid.UUID, []string, uuid.UUID) error {
@@ -121,6 +144,7 @@ func newTestRouter(t *testing.T) (http.Handler, string) {
 	validator := apihandler.NewValidator()
 	chatHandler := chathandler.New(routerChatService{}, validator)
 	messageHandler := messagehandler.New(routerMessageService{}, validator)
+	chatMediaHandler := mediahandler.New(routerMediaService{})
 	chatUserHandler := chatuserhandler.New(routerChatUserService{}, validator)
 	wsHandler := wshandler.New(hub.NewHub(), conntracker.New(10))
 	wsTicketHandler := wstickethandler.New(nil)
@@ -138,6 +162,7 @@ func newTestRouter(t *testing.T) (http.Handler, string) {
 		chatHandler,
 		chatUserHandler,
 		messageHandler,
+		chatMediaHandler,
 		wsHandler,
 		wsTicketHandler,
 		auth.NewTokenValidator(cfg),

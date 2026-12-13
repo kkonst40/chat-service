@@ -24,13 +24,13 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
 
-	"github.com/kkonst40/chat-service/internal/config"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	chatrepo "github.com/kkonst40/chat-service/internal/repository/chat"
-	chatuserrepo "github.com/kkonst40/chat-service/internal/repository/chatuser"
-	"github.com/kkonst40/chat-service/internal/service/cache"
-	"github.com/kkonst40/chat-service/internal/service/eventbus"
-	"github.com/kkonst40/chat-service/migrations"
+	"github.com/kkonst40/svc-chat/internal/config"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	chatrepo "github.com/kkonst40/svc-chat/internal/repository/chat"
+	chatuserrepo "github.com/kkonst40/svc-chat/internal/repository/chatuser"
+	"github.com/kkonst40/svc-chat/internal/service/cache"
+	"github.com/kkonst40/svc-chat/internal/service/eventbus"
+	"github.com/kkonst40/svc-chat/migrations"
 )
 
 var (
@@ -95,7 +95,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		log.Fatalf("get kafka brokers: %v", err)
 	}
-	if err := createTopic(ctx, testBrokers[0], "user-events"); err != nil {
+	if err := createTopic(ctx, testBrokers[0], "profile-events"); err != nil {
 		log.Fatalf("create kafka topic: %v", err)
 	}
 
@@ -265,8 +265,9 @@ func TestConsumerProcessesKafkaEventsAndUpdatesRedis(t *testing.T) {
 		t.Fatalf("flush redis: %v", err)
 	}
 
-	loginCache := cache.NewRedisUserLoginCache(redisClient, time.Hour)
-	consumer := eventbus.NewConsumer(kafkaConfig(t), loginCache)
+	userInfoCache := cache.NewRedisUserInfoCache(redisClient, time.Hour)
+	userID := uuid.New()
+	consumer := eventbus.NewConsumer(kafkaConfig(t), userInfoCache)
 
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -281,7 +282,7 @@ func TestConsumerProcessesKafkaEventsAndUpdatesRedis(t *testing.T) {
 
 	writer := &kafka.Writer{
 		Addr:         kafka.TCP(testBrokers...),
-		Topic:        "user-events",
+		Topic:        "profile-events",
 		Balancer:     &kafka.Hash{},
 		RequiredAcks: kafka.RequireAll,
 		BatchTimeout: 10 * time.Millisecond,
@@ -292,19 +293,29 @@ func TestConsumerProcessesKafkaEventsAndUpdatesRedis(t *testing.T) {
 		}
 	})
 
-	userID := uuid.New()
-	firstLogin := "first_login"
-	finalLogin := "final_login"
-
 	messages := []kafka.Message{
 		{Key: []byte("broken"), Value: []byte(`{"id":`)},
 		{
-			Key:   []byte("user_" + userID.String()),
-			Value: mustJSON(t, eventEnvelope(eventTypeLoginUpdate, loginUpdatePayload(userID, firstLogin))),
+			Key: []byte("user_" + userID.String()),
+			Value: mustJSON(t, eventEnvelope(
+				eventTypeProfileUpdated,
+				profileUpdatedPayload(userID, "first_login", "First Nick", "/media/first.png", 1),
+			)),
 		},
 		{
-			Key:   []byte("user_" + userID.String()),
-			Value: mustJSON(t, eventEnvelope(eventTypeLoginUpdate, loginUpdatePayload(userID, finalLogin))),
+			Key: []byte("user_" + userID.String()),
+			Value: mustJSON(t, eventEnvelope(
+				eventTypeProfileUpdated,
+				profileUpdatedPayload(userID, "final_login", "Final Nick", "/media/final.png", 2),
+			)),
+		},
+		{
+			// An older revision must not roll the cache back.
+			Key: []byte("user_" + userID.String()),
+			Value: mustJSON(t, eventEnvelope(
+				eventTypeProfileUpdated,
+				profileUpdatedPayload(userID, "stale_login", "Stale Nick", "/media/stale.png", 1),
+			)),
 		},
 	}
 
@@ -312,11 +323,22 @@ func TestConsumerProcessesKafkaEventsAndUpdatesRedis(t *testing.T) {
 		t.Fatalf("write kafka messages: %v", err)
 	}
 
-	key := "user_login:" + userID.String()
+	key := "user_info_v2:" + userID.String()
 	waitFor(t, 20*time.Second, func() bool {
-		login, err := redisClient.Get(ctx, key).Result()
-		return err == nil && login == finalLogin
-	}, "consumer did not update redis with the final login")
+		infos, err := userInfoCache.GetUserInfos(ctx, []uuid.UUID{userID})
+		return err == nil && infos[userID].Login == "final_login" && infos[userID].Revision == 2
+	}, "consumer did not update redis with the final profile")
+
+	time.Sleep(500 * time.Millisecond)
+	infos, err := userInfoCache.GetUserInfos(ctx, []uuid.UUID{userID})
+	if err != nil {
+		t.Fatalf("get user info: %v", err)
+	}
+	if infos[userID].Login != "final_login" ||
+		infos[userID].Nickname != "Final Nick" ||
+		infos[userID].AvatarURL != "/media/final.png" {
+		t.Fatalf("cache rolled back: %+v", infos[userID])
+	}
 
 	ttl, err := redisClient.TTL(ctx, key).Result()
 	if err != nil {
@@ -326,7 +348,7 @@ func TestConsumerProcessesKafkaEventsAndUpdatesRedis(t *testing.T) {
 		t.Fatalf("redis TTL = %s, want positive", ttl)
 	}
 
-	keys, err := redisClient.Keys(ctx, "user_login:*").Result()
+	keys, err := redisClient.Keys(ctx, "user_info_v2:*").Result()
 	if err != nil {
 		t.Fatalf("redis keys: %v", err)
 	}
@@ -335,22 +357,31 @@ func TestConsumerProcessesKafkaEventsAndUpdatesRedis(t *testing.T) {
 	}
 }
 
-const eventTypeLoginUpdate = "LOGIN_UPDATE"
+const eventTypeProfileUpdated = "PROFILE_UPDATED"
 
 func eventEnvelope(eventType string, payload any) map[string]any {
 	return map[string]any{
-		"id":            uuid.New(),
-		"type":          eventType,
+		"id":             uuid.New(),
+		"type":           eventType,
 		"schema_version": 1,
-		"occurred_at":   time.Now().UTC(),
-		"payload":       payload,
+		"occurred_at":    time.Now().UTC(),
+		"payload":        payload,
 	}
 }
 
-func loginUpdatePayload(userID uuid.UUID, login string) map[string]any {
+func profileUpdatedPayload(
+	userID uuid.UUID,
+	login string,
+	nickname string,
+	avatarURL string,
+	revision int64,
+) map[string]any {
 	return map[string]any{
-		"user_id": userID,
-		"login":   login,
+		"user_id":    userID,
+		"login":      login,
+		"nickname":   nickname,
+		"avatar_url": avatarURL,
+		"revision":   revision,
 	}
 }
 
