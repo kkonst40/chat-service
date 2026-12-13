@@ -6,11 +6,11 @@ import (
 	"net/http"
 	"uuid"
 
-	"github.com/kkonst40/chat-service/internal/api/dto"
-	"github.com/kkonst40/chat-service/internal/api/handler"
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/service/auth"
+	"github.com/kkonst40/svc-chat/internal/api/dto"
+	"github.com/kkonst40/svc-chat/internal/api/handler"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/service/auth"
 )
 
 type Handler struct {
@@ -50,10 +50,11 @@ func (h *Handler) GetChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := dto.GetChatResponse{
-		ID:            chat.ID,
-		Name:          chat.Name,
-		IsGroup:       chat.IsGroup,
-		LastMessageAt: chat.LastMessageAt,
+		ID:             chat.ID,
+		Name:           chat.Name,
+		IsGroup:        chat.IsGroup,
+		LastMessageAt:  chat.LastMessageAt,
+		InterlocutorID: chat.InterlocutorID,
 	}
 
 	handler.WriteJSON(ctx, w, http.StatusOK, resp)
@@ -86,10 +87,11 @@ func (h *Handler) GetChats(w http.ResponseWriter, r *http.Request) {
 
 	for _, chat := range chats {
 		resp.Chats = append(resp.Chats, dto.GetChatResponse{
-			ID:            chat.ID,
-			Name:          chat.Name,
-			IsGroup:       chat.IsGroup,
-			LastMessageAt: chat.LastMessageAt,
+			ID:             chat.ID,
+			Name:           chat.Name,
+			IsGroup:        chat.IsGroup,
+			LastMessageAt:  chat.LastMessageAt,
+			InterlocutorID: chat.InterlocutorID,
 		})
 	}
 

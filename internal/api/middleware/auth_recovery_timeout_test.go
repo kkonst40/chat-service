@@ -8,9 +8,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/kkonst40/chat-service/internal/config"
-	"github.com/kkonst40/chat-service/internal/service/auth"
-	"github.com/kkonst40/chat-service/internal/testutil"
+	"github.com/kkonst40/svc-chat/internal/config"
+	"github.com/kkonst40/svc-chat/internal/service/auth"
+	"github.com/kkonst40/svc-chat/internal/testutil"
 )
 
 func TestAuth_RejectsMissingHeader(t *testing.T) {

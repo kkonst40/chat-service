@@ -3,13 +3,16 @@ package dto
 import (
 	"uuid"
 
-	"github.com/kkonst40/chat-service/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
 )
 
 type GetChatUserResponse struct {
-	ID     uuid.UUID `json:"id"`
-	ChatID uuid.UUID `json:"chat_id"`
-	Role   string    `json:"role"`
+	ID       uuid.UUID `json:"id"`
+	ChatID   uuid.UUID `json:"chat_id"`
+	Login    string    `json:"login"`
+	Nickname string    `json:"nickname"`
+	UserName string    `json:"user_name"`
+	Role     string    `json:"role"`
 }
 
 type GetChatUsersResponse struct {

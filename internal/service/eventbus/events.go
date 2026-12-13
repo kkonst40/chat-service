@@ -9,18 +9,18 @@ import (
 	"uuid"
 )
 
-// The SSO service is the producer of these events. The descriptive contract
-// lives in docs/user-events.md; chat-service keeps its own consumer-side
+// svc-profile is the producer of these events. The descriptive contract
+// lives in docs/profile-events.md; svc-chat keeps its own consumer-side
 // representation so it does not depend on an external Go module.
 const (
-	topicUserEvents      = "user-events"
+	topicProfileEvents   = "profile-events"
 	currentSchemaVersion = 1
 )
 
 type eventType string
 
 const (
-	eventTypeLoginUpdate eventType = "LOGIN_UPDATE"
+	eventTypeProfileUpdated eventType = "PROFILE_UPDATED"
 )
 
 var (
@@ -38,9 +38,12 @@ type eventEnvelope struct {
 	Payload       json.RawMessage `json:"payload"`
 }
 
-type loginUpdatePayload struct {
-	UserID uuid.UUID `json:"user_id"`
-	Login  string    `json:"login"`
+type profileUpdatedPayload struct {
+	UserID    uuid.UUID `json:"user_id"`
+	Login     string    `json:"login"`
+	Nickname  string    `json:"nickname"`
+	AvatarURL string    `json:"avatar_url"`
+	Revision  int64     `json:"revision"`
 }
 
 func (e eventEnvelope) validate() error {
@@ -69,8 +72,8 @@ func (e eventEnvelope) validate() error {
 	}
 
 	switch e.Type {
-	case eventTypeLoginUpdate:
-		var payload loginUpdatePayload
+	case eventTypeProfileUpdated:
+		var payload profileUpdatedPayload
 		if err := e.payloadAs(&payload); err != nil {
 			return err
 		}
@@ -79,6 +82,12 @@ func (e eventEnvelope) validate() error {
 		}
 		if strings.TrimSpace(payload.Login) == "" {
 			return fmt.Errorf("%w: login is empty", errInvalidPayload)
+		}
+		if strings.TrimSpace(payload.Nickname) == "" {
+			return fmt.Errorf("%w: nickname is empty", errInvalidPayload)
+		}
+		if payload.Revision <= 0 {
+			return fmt.Errorf("%w: revision must be positive", errInvalidPayload)
 		}
 
 	default:

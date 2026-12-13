@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/kkonst40/chat-service/internal/api/handler"
-	"github.com/kkonst40/chat-service/internal/api/limit/conntracker"
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
-	"github.com/kkonst40/chat-service/internal/hub"
-	"github.com/kkonst40/chat-service/internal/service/auth"
+	"github.com/kkonst40/svc-chat/internal/api/handler"
+	"github.com/kkonst40/svc-chat/internal/api/limit/conntracker"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/hub"
+	"github.com/kkonst40/svc-chat/internal/service/auth"
 )
 
 type Handler struct {

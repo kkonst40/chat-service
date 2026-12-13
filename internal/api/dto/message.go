@@ -14,6 +14,19 @@ type GetMessageResponse struct {
 	CreatedAt     time.Time               `json:"created_at"`
 	ReplyTo       *ReplyToMessageResponse `json:"reply_to,omitempty"`
 	ForwardedFrom *ForwardedFromResponse  `json:"forwarded_from,omitempty"`
+	Attachments   []AttachmentResponse    `json:"attachments"`
+}
+
+type AttachmentResponse struct {
+	ID          uuid.UUID `json:"id"`
+	Kind        string    `json:"kind"`
+	FileName    string    `json:"file_name"`
+	Width       int       `json:"width"`
+	Height      int       `json:"height"`
+	ContentType string    `json:"content_type"`
+	Size        int64     `json:"size"`
+	URL         string    `json:"url"`
+	ThumbURL    string    `json:"thumb_url"`
 }
 
 type ReplyToMessageResponse struct {
@@ -33,8 +46,9 @@ type GetMessagesResponse struct {
 }
 
 type CreateMessageRequest struct {
-	Text             string     `json:"text" validate:"nonblank"`
-	ReplyToMessageID *uuid.UUID `json:"reply_to_message_id,omitempty"`
+	Text             string      `json:"text" validate:"max=4096"`
+	AttachmentIDs    []uuid.UUID `json:"attachment_ids" validate:"max=5"`
+	ReplyToMessageID *uuid.UUID  `json:"reply_to_message_id,omitempty"`
 }
 
 type ForwardMessageRequest struct {
@@ -42,5 +56,5 @@ type ForwardMessageRequest struct {
 }
 
 type UpdateMessageRequest struct {
-	Text string `json:"text" validate:"nonblank"`
+	Text string `json:"text" validate:"max=4096"`
 }

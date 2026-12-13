@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
 )
 
 var (

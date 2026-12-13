@@ -11,10 +11,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/kkonst40/chat-service/internal/api/handler"
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/service/auth"
+	"github.com/kkonst40/svc-chat/internal/api/handler"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/service/auth"
 )
 
 type fakeChatUserService struct {
@@ -26,6 +26,10 @@ type fakeChatUserService struct {
 
 func (s *fakeChatUserService) GetChatUsers(context.Context, uuid.UUID, uuid.UUID) ([]model.ChatUser, error) {
 	return nil, s.getChatUsersErr
+}
+
+func (s *fakeChatUserService) GetUserInfos(context.Context, []uuid.UUID) (map[uuid.UUID]model.UserInfo, error) {
+	return map[uuid.UUID]model.UserInfo{}, nil
 }
 
 func (s *fakeChatUserService) AddChatUsers(context.Context, uuid.UUID, []string, uuid.UUID) error {

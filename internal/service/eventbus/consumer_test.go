@@ -9,40 +9,55 @@ import (
 	"uuid"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/kkonst40/svc-chat/internal/domain/model"
 )
 
-type fakeLoginCache struct {
-	logins map[uuid.UUID]string
-	setErr error
-	getErr error
+type fakeUserInfoCache struct {
+	infos     map[uuid.UUID]model.UserInfo
+	upsertErr error
+	getErr    error
 }
 
-func (f *fakeLoginCache) GetUserLogins(context.Context, []uuid.UUID) (map[uuid.UUID]string, error) {
-	return f.logins, f.getErr
+func (f *fakeUserInfoCache) GetUserInfos(context.Context, []uuid.UUID) (map[uuid.UUID]model.UserInfo, error) {
+	return f.infos, f.getErr
 }
 
-func (f *fakeLoginCache) SetUserLogins(_ context.Context, logins map[uuid.UUID]string) error {
-	if f.setErr != nil {
-		return f.setErr
+func (f *fakeUserInfoCache) UpsertUserInfos(_ context.Context, infos map[uuid.UUID]model.UserInfo) error {
+	if f.upsertErr != nil {
+		return f.upsertErr
 	}
-	if f.logins == nil {
-		f.logins = make(map[uuid.UUID]string)
+	if f.infos == nil {
+		f.infos = make(map[uuid.UUID]model.UserInfo)
 	}
-	for id, login := range logins {
-		f.logins[id] = login
+	for id, info := range infos {
+		f.infos[id] = info
 	}
 	return nil
 }
 
-func newTestLoginUpdate(t *testing.T, userID uuid.UUID, login string) eventEnvelope {
+func newTestProfileUpdated(
+	t *testing.T,
+	userID uuid.UUID,
+	login string,
+	nickname string,
+	avatarURL string,
+	revision int64,
+) eventEnvelope {
 	t.Helper()
 
-	payload, err := json.Marshal(loginUpdatePayload{UserID: userID, Login: login})
+	payload, err := json.Marshal(profileUpdatedPayload{
+		UserID:    userID,
+		Login:     login,
+		Nickname:  nickname,
+		AvatarURL: avatarURL,
+		Revision:  revision,
+	})
 	require.NoError(t, err)
 
 	return eventEnvelope{
 		ID:            uuid.New(),
-		Type:          eventTypeLoginUpdate,
+		Type:          eventTypeProfileUpdated,
 		SchemaVersion: currentSchemaVersion,
 		OccurredAt:    time.Now().UTC(),
 		Payload:       payload,
@@ -57,24 +72,27 @@ func mustMarshal(t *testing.T, envelope eventEnvelope) []byte {
 	return data
 }
 
-func TestHandleMessageLoginUpdate(t *testing.T) {
+func TestHandleMessageProfileUpdated(t *testing.T) {
 	t.Parallel()
 
 	userID := uuid.MustParse("0197c1a2-7d3f-7c4b-9a11-3f4f6c8a2b10")
-	data := mustMarshal(t, newTestLoginUpdate(t, userID, "alice"))
+	data := mustMarshal(t, newTestProfileUpdated(t, userID, "alice", "Alice", "/media/alice.png", 7))
 
-	cache := &fakeLoginCache{}
-	consumer := &Consumer{loginCache: cache}
+	cache := &fakeUserInfoCache{}
+	consumer := &Consumer{userInfoCache: cache}
 
 	require.NoError(t, consumer.handleMessage(context.Background(), data))
-	require.Equal(t, "alice", cache.logins[userID])
+	require.Equal(t, "alice", cache.infos[userID].Login)
+	require.Equal(t, "Alice", cache.infos[userID].Nickname)
+	require.Equal(t, "/media/alice.png", cache.infos[userID].AvatarURL)
+	require.Equal(t, int64(7), cache.infos[userID].Revision)
 }
 
 func TestHandleMessageMalformedIsPoison(t *testing.T) {
 	t.Parallel()
 
-	cache := &fakeLoginCache{}
-	consumer := &Consumer{loginCache: cache}
+	cache := &fakeUserInfoCache{}
+	consumer := &Consumer{userInfoCache: cache}
 
 	err := consumer.handleMessage(context.Background(), []byte(`{"id":`))
 	require.ErrorIs(t, err, errPoisonMessage)
@@ -83,8 +101,10 @@ func TestHandleMessageMalformedIsPoison(t *testing.T) {
 func TestHandleMessageCacheFailureIsTransient(t *testing.T) {
 	t.Parallel()
 
-	data := mustMarshal(t, newTestLoginUpdate(t, uuid.New(), "alice"))
-	consumer := &Consumer{loginCache: &fakeLoginCache{setErr: errors.New("redis unavailable")}}
+	data := mustMarshal(t, newTestProfileUpdated(t, uuid.New(), "alice", "Alice", "", 1))
+	consumer := &Consumer{
+		userInfoCache: &fakeUserInfoCache{upsertErr: errors.New("redis unavailable")},
+	}
 
 	err := consumer.handleMessage(context.Background(), data)
 	require.Error(t, err)

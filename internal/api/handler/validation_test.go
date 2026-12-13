@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
 )
 
 func TestHandleValidationErrReturnsFieldRules(t *testing.T) {

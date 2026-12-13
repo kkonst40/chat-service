@@ -7,9 +7,9 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/kkonst40/chat-service/internal/api/limit/ratelimiter"
-	"github.com/kkonst40/chat-service/internal/hub"
-	"github.com/kkonst40/chat-service/internal/service/eventbus"
+	"github.com/kkonst40/svc-chat/internal/api/limit/ratelimiter"
+	"github.com/kkonst40/svc-chat/internal/hub"
+	"github.com/kkonst40/svc-chat/internal/service/eventbus"
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc"
 )

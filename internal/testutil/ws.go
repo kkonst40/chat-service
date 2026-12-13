@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/kkonst40/chat-service/internal/domain/event"
+	"github.com/kkonst40/svc-chat/internal/domain/event"
 )
 
 const wsTimeout = 2 * time.Second

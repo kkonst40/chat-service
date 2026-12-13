@@ -11,11 +11,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
-	"github.com/kkonst40/chat-service/internal/domain/event"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/observability/logger"
-	"github.com/kkonst40/chat-service/internal/repository"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/domain/event"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/observability/logger"
+	"github.com/kkonst40/svc-chat/internal/repository"
 )
 
 type fakeMessageRepository struct {
@@ -56,6 +56,20 @@ func (r *fakeMessageRepository) GetChatMessages(context.Context, uuid.UUID, uuid
 	r.getMessagesCalls++
 
 	return r.page, nil
+}
+
+func (r *fakeMessageRepository) GetAttachments(
+	_ context.Context,
+	messageIDs []uuid.UUID,
+) (map[uuid.UUID][]model.Attachment, error) {
+	result := make(map[uuid.UUID][]model.Attachment, len(messageIDs))
+	for _, messageID := range messageIDs {
+		if message, ok := r.messages[messageID]; ok && len(message.Attachments) > 0 {
+			result[messageID] = message.Attachments
+		}
+	}
+
+	return result, nil
 }
 
 func (r *fakeMessageRepository) CreateMessage(_ context.Context, msg *model.Message) error {
@@ -130,8 +144,62 @@ func (s *fakeChatUserService) GetChatUser(_ context.Context, chatID, userID uuid
 	return user, nil
 }
 
-func (s *fakeChatUserService) GetUserLogins(context.Context, []uuid.UUID) (map[uuid.UUID]string, error) {
-	return s.logins, nil
+func (s *fakeChatUserService) GetUserInfos(context.Context, []uuid.UUID) (map[uuid.UUID]model.UserInfo, error) {
+	result := make(map[uuid.UUID]model.UserInfo, len(s.logins))
+	for id, login := range s.logins {
+		result[id] = model.UserInfo{ID: id, Login: login, Nickname: login}
+	}
+	return result, nil
+}
+
+type fakeMediaClient struct {
+	assets       []model.MediaAsset
+	attachCalled bool
+	linkCalled   bool
+	detachCalled bool
+	detachedID   uuid.UUID
+}
+
+func (m *fakeMediaClient) Attach(
+	_ context.Context,
+	mediaIDs []uuid.UUID,
+	_ uuid.UUID,
+	_ uuid.UUID,
+) ([]model.MediaAsset, error) {
+	m.attachCalled = true
+	return m.assetsFor(mediaIDs), nil
+}
+
+func (m *fakeMediaClient) Link(
+	_ context.Context,
+	mediaIDs []uuid.UUID,
+	_ uuid.UUID,
+) ([]model.MediaAsset, error) {
+	m.linkCalled = true
+	return m.assetsFor(mediaIDs), nil
+}
+
+func (m *fakeMediaClient) Detach(_ context.Context, messageID uuid.UUID) error {
+	m.detachCalled = true
+	m.detachedID = messageID
+	return nil
+}
+
+func (m *fakeMediaClient) GetMany(_ context.Context, mediaIDs []uuid.UUID) ([]model.MediaAsset, error) {
+	return m.assetsFor(mediaIDs), nil
+}
+
+func (m *fakeMediaClient) assetsFor(mediaIDs []uuid.UUID) []model.MediaAsset {
+	result := make([]model.MediaAsset, 0, len(mediaIDs))
+	for _, mediaID := range mediaIDs {
+		for _, asset := range m.assets {
+			if asset.ID == mediaID {
+				result = append(result, asset)
+				break
+			}
+		}
+	}
+	return result
 }
 
 type publishedEvent struct {
@@ -185,6 +253,136 @@ func messageAuditEntries(t *testing.T, buf *bytes.Buffer) []map[string]any {
 	}
 
 	return result
+}
+
+func TestCreateMessageWithAttachments(t *testing.T) {
+	chatID := uuid.New()
+	userID := uuid.New()
+	mediaID := uuid.New()
+
+	repo := newFakeMessageRepository()
+	chatUsers := newFakeChatUserService()
+	chatUsers.addChatUser(model.ChatUser{ID: userID, ChatID: chatID, Role: model.Common})
+	media := &fakeMediaClient{assets: []model.MediaAsset{{
+		ID: mediaID, Width: 800, Height: 600, ContentType: "image/jpeg", Size: 1234,
+	}}}
+	service := New(repo, &fakeChatService{exists: true}, chatUsers, &fakeDispatcher{}, 4096, media)
+
+	message, err := service.CreateMessage(
+		context.Background(),
+		userID,
+		chatID,
+		"",
+		nil,
+		[]uuid.UUID{mediaID},
+	)
+	require.NoError(t, err)
+	require.True(t, media.attachCalled)
+	require.Len(t, message.Attachments, 1)
+	require.Equal(t, mediaID, message.Attachments[0].ID)
+	require.Equal(t, 800, message.Attachments[0].Width)
+	require.Len(t, repo.messages[message.ID].Attachments, 1)
+}
+
+func TestCreateMessageRejectsEmptyAndTooManyAttachments(t *testing.T) {
+	chatID := uuid.New()
+	userID := uuid.New()
+	chatUsers := newFakeChatUserService()
+	chatUsers.addChatUser(model.ChatUser{ID: userID, ChatID: chatID, Role: model.Common})
+	service := New(newFakeMessageRepository(), &fakeChatService{exists: true}, chatUsers, &fakeDispatcher{}, 4096)
+
+	_, err := service.CreateMessage(context.Background(), userID, chatID, "", nil)
+	require.ErrorIs(t, err, errs.ErrInvalidRequest)
+
+	ids := make([]uuid.UUID, 6)
+	for i := range ids {
+		ids[i] = uuid.New()
+	}
+	_, err = service.CreateMessage(context.Background(), userID, chatID, "", nil, ids)
+	require.ErrorIs(t, err, errs.ErrInvalidRequest)
+}
+
+func TestGetChatMessagesHydratesAttachments(t *testing.T) {
+	chatID := uuid.New()
+	userID := uuid.New()
+	messageID := uuid.New()
+	mediaID := uuid.New()
+
+	repo := newFakeMessageRepository(model.Message{
+		ID:     messageID,
+		UserID: userID,
+		ChatID: chatID,
+		Attachments: []model.Attachment{{
+			ID: mediaID,
+		}},
+	})
+	repo.page = []model.Message{repo.messages[messageID]}
+	chatUsers := newFakeChatUserService()
+	chatUsers.addChatUser(model.ChatUser{ID: userID, ChatID: chatID, Role: model.Common})
+	media := &fakeMediaClient{assets: []model.MediaAsset{{
+		ID: mediaID, Width: 640, Height: 480, ContentType: "image/png", Size: 99,
+	}}}
+	service := New(repo, &fakeChatService{exists: true}, chatUsers, &fakeDispatcher{}, 4096, media)
+
+	messages, err := service.GetChatMessages(context.Background(), chatID, uuid.Nil(), 20, userID)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.Len(t, messages[0].Attachments, 1)
+	require.Equal(t, 640, messages[0].Attachments[0].Width)
+}
+
+func TestDeleteMessageDetachesAttachments(t *testing.T) {
+	chatID := uuid.New()
+	userID := uuid.New()
+	messageID := uuid.New()
+	mediaID := uuid.New()
+
+	repo := newFakeMessageRepository(model.Message{
+		ID:     messageID,
+		UserID: userID,
+		ChatID: chatID,
+		Attachments: []model.Attachment{{
+			ID: mediaID,
+		}},
+	})
+	media := &fakeMediaClient{}
+	service := New(repo, &fakeChatService{exists: true}, newFakeChatUserService(), &fakeDispatcher{}, 4096, media)
+
+	require.NoError(t, service.DeleteMessage(context.Background(), messageID, userID))
+	require.True(t, media.detachCalled)
+	require.Equal(t, messageID, media.detachedID)
+}
+
+func TestForwardMessageLinksAttachments(t *testing.T) {
+	sourceChatID := uuid.New()
+	targetChatID := uuid.New()
+	requesterID := uuid.New()
+	sourceMessageID := uuid.New()
+	mediaID := uuid.New()
+
+	source := model.Message{
+		ID:     sourceMessageID,
+		UserID: uuid.New(),
+		ChatID: sourceChatID,
+		Text:   "photo",
+		Attachments: []model.Attachment{{
+			ID: mediaID,
+		}},
+	}
+	repo := newFakeMessageRepository(source)
+	chatUsers := newFakeChatUserService()
+	chatUsers.addChatUser(model.ChatUser{ID: requesterID, ChatID: sourceChatID, Role: model.Common})
+	chatUsers.addChatUser(model.ChatUser{ID: requesterID, ChatID: targetChatID, Role: model.Common})
+	media := &fakeMediaClient{assets: []model.MediaAsset{{
+		ID: mediaID, Width: 800, Height: 600, ContentType: "image/jpeg", Size: 10,
+	}}}
+	service := New(repo, &fakeChatService{exists: true}, chatUsers, &fakeDispatcher{}, 4096, media)
+
+	forwarded, err := service.ForwardMessage(context.Background(), requesterID, targetChatID, sourceMessageID)
+	require.NoError(t, err)
+	require.True(t, media.linkCalled)
+	require.Len(t, forwarded.Attachments, 1)
+	require.Equal(t, mediaID, forwarded.Attachments[0].ID)
 }
 
 func TestMessageModerationDeletionEmitsAuditEvent(t *testing.T) {

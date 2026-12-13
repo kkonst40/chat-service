@@ -7,10 +7,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/kkonst40/chat-service/internal/api/limit/conntracker"
-	"github.com/kkonst40/chat-service/internal/hub"
-	"github.com/kkonst40/chat-service/internal/service/auth"
-	"github.com/kkonst40/chat-service/internal/testutil"
+	"github.com/kkonst40/svc-chat/internal/api/limit/conntracker"
+	"github.com/kkonst40/svc-chat/internal/hub"
+	"github.com/kkonst40/svc-chat/internal/service/auth"
+	"github.com/kkonst40/svc-chat/internal/testutil"
 )
 
 func TestHandleConnection_RejectsConnectionAboveLimit(t *testing.T) {

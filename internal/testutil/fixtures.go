@@ -4,8 +4,8 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/kkonst40/chat-service/internal/domain/event"
-	"github.com/kkonst40/chat-service/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/domain/event"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
 )
 
 var FixtureTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)

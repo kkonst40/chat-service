@@ -6,10 +6,11 @@ import (
 )
 
 type GetChatResponse struct {
-	ID            uuid.UUID `json:"id"`
-	Name          string    `json:"name"`
-	IsGroup       bool      `json:"is_group"`
-	LastMessageAt time.Time `json:"last_message_at"`
+	ID             uuid.UUID  `json:"id"`
+	Name           string     `json:"name"`
+	IsGroup        bool       `json:"is_group"`
+	LastMessageAt  time.Time  `json:"last_message_at"`
+	InterlocutorID *uuid.UUID `json:"interlocutor_id,omitempty"`
 }
 
 type GetChatsResponse struct {

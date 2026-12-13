@@ -11,9 +11,9 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/kkonst40/chat-service/internal/config"
-	"github.com/kkonst40/chat-service/internal/observability/logger"
-	"github.com/kkonst40/chat-service/migrations"
+	"github.com/kkonst40/svc-chat/internal/config"
+	"github.com/kkonst40/svc-chat/internal/observability/logger"
+	"github.com/kkonst40/svc-chat/migrations"
 	"github.com/pressly/goose/v3"
 )
 

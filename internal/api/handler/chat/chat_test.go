@@ -10,11 +10,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	apihandler "github.com/kkonst40/chat-service/internal/api/handler"
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/service/auth"
-	"github.com/kkonst40/chat-service/internal/testutil"
+	apihandler "github.com/kkonst40/svc-chat/internal/api/handler"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/service/auth"
+	"github.com/kkonst40/svc-chat/internal/testutil"
 )
 
 type fakeChatService struct {

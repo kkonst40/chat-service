@@ -11,11 +11,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	errs "github.com/kkonst40/chat-service/internal/domain/errors"
-	"github.com/kkonst40/chat-service/internal/domain/event"
-	"github.com/kkonst40/chat-service/internal/domain/model"
-	"github.com/kkonst40/chat-service/internal/observability/logger"
-	"github.com/kkonst40/chat-service/internal/repository"
+	errs "github.com/kkonst40/svc-chat/internal/domain/errors"
+	"github.com/kkonst40/svc-chat/internal/domain/event"
+	"github.com/kkonst40/svc-chat/internal/domain/model"
+	"github.com/kkonst40/svc-chat/internal/observability/logger"
+	"github.com/kkonst40/svc-chat/internal/repository"
 )
 
 type chatUserKey struct {
@@ -165,25 +165,36 @@ func (r *fakeChatRepository) GetChat(_ context.Context, chatID uuid.UUID) (model
 	return chat, nil
 }
 
-type fakeSSOClient struct {
-	idsByLogin map[string]uuid.UUID
-	loginsByID map[uuid.UUID]string
-	err        error
+type fakeProfileClient struct {
+	idsByLogin    map[string]uuid.UUID
+	loginsByID    map[uuid.UUID]string
+	nicknamesByID map[uuid.UUID]string
+	err           error
 }
 
-func newFakeSSOClient(logins map[uuid.UUID]string) *fakeSSOClient {
+func newFakeProfileClient(logins map[uuid.UUID]string) *fakeProfileClient {
 	idsByLogin := make(map[string]uuid.UUID, len(logins))
 	for id, login := range logins {
 		idsByLogin[login] = id
 	}
 
-	return &fakeSSOClient{
-		idsByLogin: idsByLogin,
-		loginsByID: logins,
+	return &fakeProfileClient{
+		idsByLogin:    idsByLogin,
+		loginsByID:    logins,
+		nicknamesByID: make(map[uuid.UUID]string),
 	}
 }
 
-func (c *fakeSSOClient) GetUsersLogins(_ context.Context, userIDs []uuid.UUID) ([]model.UserInfo, error) {
+func (c *fakeProfileClient) userInfo(userID uuid.UUID, login string) model.UserInfo {
+	nickname := login
+	if value, ok := c.nicknamesByID[userID]; ok {
+		nickname = value
+	}
+
+	return model.UserInfo{ID: userID, Login: login, Nickname: nickname}
+}
+
+func (c *fakeProfileClient) GetUsersByIDs(_ context.Context, userIDs []uuid.UUID) ([]model.UserInfo, error) {
 	if c.err != nil {
 		return nil, c.err
 	}
@@ -191,14 +202,14 @@ func (c *fakeSSOClient) GetUsersLogins(_ context.Context, userIDs []uuid.UUID) (
 	result := make([]model.UserInfo, 0, len(userIDs))
 	for _, userID := range userIDs {
 		if login, ok := c.loginsByID[userID]; ok {
-			result = append(result, model.UserInfo{ID: userID, Login: login})
+			result = append(result, c.userInfo(userID, login))
 		}
 	}
 
 	return result, nil
 }
 
-func (c *fakeSSOClient) GetUsersIDs(_ context.Context, userLogins []string) ([]model.UserInfo, error) {
+func (c *fakeProfileClient) GetUsersByLogins(_ context.Context, userLogins []string) ([]model.UserInfo, error) {
 	if c.err != nil {
 		return nil, c.err
 	}
@@ -206,7 +217,7 @@ func (c *fakeSSOClient) GetUsersIDs(_ context.Context, userLogins []string) ([]m
 	result := make([]model.UserInfo, 0, len(userLogins))
 	for _, login := range userLogins {
 		if userID, ok := c.idsByLogin[login]; ok {
-			result = append(result, model.UserInfo{ID: userID, Login: login})
+			result = append(result, c.userInfo(userID, login))
 		}
 	}
 
@@ -390,11 +401,11 @@ func TestUpdateChatUserRoleMapsMissingTargetToNotFound(t *testing.T) {
 func newChatUserTestService(
 	chat model.Chat,
 	users []model.ChatUser,
-	ssoClient *fakeSSOClient,
+	profileClient *fakeProfileClient,
 ) (*Service, *fakeChatUserRepository, *fakeDispatcher) {
 	repo := newFakeChatUserRepository(users...)
 	dispatcher := &fakeDispatcher{}
-	service := New(repo, newFakeChatRepository(chat), dispatcher, ssoClient, nil)
+	service := New(repo, newFakeChatRepository(chat), dispatcher, profileClient, nil)
 
 	return service, repo, dispatcher
 }
@@ -458,7 +469,7 @@ func TestChatUserMutationsEmitAuditEvents(t *testing.T) {
 		{ID: requesterID, ChatID: chatID, Role: model.Admin},
 		{ID: targetID, ChatID: chatID, Role: model.Common},
 	}
-	sso := newFakeSSOClient(map[uuid.UUID]string{
+	sso := newFakeProfileClient(map[uuid.UUID]string{
 		requesterID: "requester-login",
 		targetID:    "target-login",
 		newUserID:   "newbie-login",
@@ -510,7 +521,7 @@ func TestDeniedRoleChangeDoesNotEmitAudit(t *testing.T) {
 		{ID: requesterID, ChatID: chatID, Role: model.Admin},
 		{ID: targetID, ChatID: chatID, Role: model.Common},
 	}
-	service, _, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
+	service, _, _ := newChatUserTestService(chat, users, newFakeProfileClient(nil))
 
 	err := service.UpdateChatUserRole(context.Background(), chatID, targetID, model.Owner, requesterID)
 	require.ErrorIs(t, err, errs.ErrForbidden)
@@ -526,7 +537,7 @@ func TestChatUserAuditIsWrittenBeforeDispatcherPanic(t *testing.T) {
 
 	chat := model.Chat{ID: chatID, IsGroup: true}
 	users := []model.ChatUser{{ID: requesterID, ChatID: chatID, Role: model.Admin}}
-	sso := newFakeSSOClient(map[uuid.UUID]string{
+	sso := newFakeProfileClient(map[uuid.UUID]string{
 		requesterID: "requester-login",
 		newUserID:   "newbie-login",
 	})
@@ -549,7 +560,7 @@ func TestGetChatUsersAccess(t *testing.T) {
 	otherID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000132")
 
 	t.Run("missing chat", func(t *testing.T) {
-		service := New(newFakeChatUserRepository(), newFakeChatRepository(), &fakeDispatcher{}, newFakeSSOClient(nil), nil)
+		service := New(newFakeChatUserRepository(), newFakeChatRepository(), &fakeDispatcher{}, newFakeProfileClient(nil), nil)
 
 		_, err := service.GetChatUsers(context.Background(), chatID, requesterID)
 		require.ErrorIs(t, err, errs.ErrChatNotFound)
@@ -558,7 +569,7 @@ func TestGetChatUsersAccess(t *testing.T) {
 	t.Run("non-member", func(t *testing.T) {
 		chat := model.Chat{ID: chatID, IsGroup: true}
 		users := []model.ChatUser{{ID: otherID, ChatID: chatID, Role: model.Common}}
-		service, _, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
+		service, _, _ := newChatUserTestService(chat, users, newFakeProfileClient(nil))
 
 		_, err := service.GetChatUsers(context.Background(), chatID, requesterID)
 		require.ErrorIs(t, err, errs.ErrChatNotFound)
@@ -570,7 +581,7 @@ func TestGetChatUsersAccess(t *testing.T) {
 			{ID: requesterID, ChatID: chatID, Role: model.Common},
 			{ID: otherID, ChatID: chatID, Role: model.Admin},
 		}
-		service, _, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
+		service, _, _ := newChatUserTestService(chat, users, newFakeProfileClient(nil))
 
 		result, err := service.GetChatUsers(context.Background(), chatID, requesterID)
 		require.NoError(t, err)
@@ -602,7 +613,7 @@ func TestAddChatUsersPermissionMatrix(t *testing.T) {
 				{ID: requesterID, ChatID: chatID, Role: tt.requesterRole},
 				{ID: existingID, ChatID: chatID, Role: model.Common},
 			}
-			sso := newFakeSSOClient(map[uuid.UUID]string{
+			sso := newFakeProfileClient(map[uuid.UUID]string{
 				requesterID: "requester",
 				newUserID:   "newbie",
 			})
@@ -649,7 +660,7 @@ func TestAddChatUsersRejectsPersonalChat(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			chat := model.Chat{ID: chatID, IsGroup: false}
 			users := []model.ChatUser{{ID: requesterID, ChatID: chatID, Role: tt.requesterRole}}
-			sso := newFakeSSOClient(map[uuid.UUID]string{newUserID: "newbie"})
+			sso := newFakeProfileClient(map[uuid.UUID]string{newUserID: "newbie"})
 			service, repo, _ := newChatUserTestService(chat, users, sso)
 
 			err := service.AddChatUsers(context.Background(), chatID, []string{"newbie"}, requesterID)
@@ -664,7 +675,7 @@ func TestAddChatUsersHidesMissingChatAndNonMember(t *testing.T) {
 	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000031")
 
 	t.Run("missing chat", func(t *testing.T) {
-		service := New(newFakeChatUserRepository(), newFakeChatRepository(), &fakeDispatcher{}, newFakeSSOClient(nil), nil)
+		service := New(newFakeChatUserRepository(), newFakeChatRepository(), &fakeDispatcher{}, newFakeProfileClient(nil), nil)
 
 		err := service.AddChatUsers(context.Background(), chatID, []string{"newbie"}, requesterID)
 		require.ErrorIs(t, err, errs.ErrChatNotFound)
@@ -672,7 +683,7 @@ func TestAddChatUsersHidesMissingChatAndNonMember(t *testing.T) {
 
 	t.Run("non-member", func(t *testing.T) {
 		chat := model.Chat{ID: chatID, IsGroup: true}
-		service, repo, _ := newChatUserTestService(chat, nil, newFakeSSOClient(nil))
+		service, repo, _ := newChatUserTestService(chat, nil, newFakeProfileClient(nil))
 
 		err := service.AddChatUsers(context.Background(), chatID, []string{"newbie"}, requesterID)
 		require.ErrorIs(t, err, errs.ErrChatNotFound)
@@ -687,7 +698,7 @@ func TestAddChatUsersUnknownLoginIsAtomic(t *testing.T) {
 
 	chat := model.Chat{ID: chatID, IsGroup: true}
 	users := []model.ChatUser{{ID: requesterID, ChatID: chatID, Role: model.Admin}}
-	sso := newFakeSSOClient(map[uuid.UUID]string{
+	sso := newFakeProfileClient(map[uuid.UUID]string{
 		requesterID: "requester",
 		knownUserID: "known",
 	})
@@ -709,7 +720,7 @@ func TestAddChatUsersDeduplicatesAndIgnoresSelf(t *testing.T) {
 
 	chat := model.Chat{ID: chatID, IsGroup: true}
 	users := []model.ChatUser{{ID: requesterID, ChatID: chatID, Role: model.Admin}}
-	sso := newFakeSSOClient(map[uuid.UUID]string{
+	sso := newFakeProfileClient(map[uuid.UUID]string{
 		requesterID: "admin",
 		newUserID:   "newbie",
 	})
@@ -734,7 +745,7 @@ func TestAddChatUsersNoOpWhenAlreadyMember(t *testing.T) {
 		{ID: requesterID, ChatID: chatID, Role: model.Admin},
 		{ID: memberID, ChatID: chatID, Role: model.Common},
 	}
-	sso := newFakeSSOClient(map[uuid.UUID]string{
+	sso := newFakeProfileClient(map[uuid.UUID]string{
 		requesterID: "admin",
 		memberID:    "member",
 	})
@@ -759,7 +770,7 @@ func TestAddChatUsersLimits(t *testing.T) {
 			names = append(names, name)
 			logins[userID] = name
 		}
-		sso := newFakeSSOClient(logins)
+		sso := newFakeProfileClient(logins)
 
 		chat := model.Chat{ID: chatID, IsGroup: true}
 		users := []model.ChatUser{{ID: requesterID, ChatID: chatID, Role: model.Admin}}
@@ -786,7 +797,7 @@ func TestAddChatUsersLimits(t *testing.T) {
 		logins[secondNewID] = "new2"
 
 		chat := model.Chat{ID: chatID, IsGroup: true}
-		service, repo, _ := newChatUserTestService(chat, users, newFakeSSOClient(logins))
+		service, repo, _ := newChatUserTestService(chat, users, newFakeProfileClient(logins))
 
 		err := service.AddChatUsers(context.Background(), chatID, []string{"new1", "new2"}, requesterID)
 		require.ErrorIs(t, err, errs.ErrConflict)
@@ -850,7 +861,7 @@ func TestDeleteChatUserSelfRemoval(t *testing.T) {
 				users = append(users, model.ChatUser{ID: otherOwnerID, ChatID: chatID, Role: model.Owner})
 				logins[otherOwnerID] = "other-owner"
 			}
-			service, repo, dispatcher := newChatUserTestService(chat, users, newFakeSSOClient(logins))
+			service, repo, dispatcher := newChatUserTestService(chat, users, newFakeProfileClient(logins))
 
 			err := service.DeleteChatUser(context.Background(), chatID, requesterID, requesterID)
 
@@ -909,7 +920,7 @@ func TestDeleteChatUserByRequester(t *testing.T) {
 				requesterID: "requester",
 				targetID:    "target",
 			}
-			service, repo, dispatcher := newChatUserTestService(chat, users, newFakeSSOClient(logins))
+			service, repo, dispatcher := newChatUserTestService(chat, users, newFakeProfileClient(logins))
 
 			err := service.DeleteChatUser(context.Background(), chatID, targetID, requesterID)
 
@@ -935,13 +946,42 @@ func TestDeleteChatUserByRequester(t *testing.T) {
 	}
 }
 
+func TestDeleteChatUserEventUsesNicknames(t *testing.T) {
+	chatID := uuid.NewV7()
+	requesterID := uuid.NewV7()
+	targetID := uuid.NewV7()
+
+	chat := model.Chat{ID: chatID, IsGroup: true}
+	users := []model.ChatUser{
+		{ID: requesterID, ChatID: chatID, Role: model.Owner},
+		{ID: targetID, ChatID: chatID, Role: model.Common},
+	}
+	profileClient := newFakeProfileClient(map[uuid.UUID]string{
+		requesterID: "owner_login",
+		targetID:    "target_login",
+	})
+	profileClient.nicknamesByID[requesterID] = "Owner Nick"
+	profileClient.nicknamesByID[targetID] = "Target Nick"
+
+	service, _, dispatcher := newChatUserTestService(chat, users, profileClient)
+
+	err := service.DeleteChatUser(context.Background(), chatID, targetID, requesterID)
+	require.NoError(t, err)
+	require.Len(t, dispatcher.events, 1)
+
+	payload, ok := dispatcher.events[0].event.Payload.(event.DeleteChatUserEvent)
+	require.True(t, ok)
+	require.Equal(t, "Owner Nick", payload.UserName)
+	require.Equal(t, "Target Nick", payload.DeletedUserName)
+}
+
 func TestDeleteChatUserMissingChatOrRequester(t *testing.T) {
 	chatID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000110")
 	requesterID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000111")
 	targetID := uuid.MustParse("018f95a6-8d28-7000-8000-000000000112")
 
 	t.Run("missing chat", func(t *testing.T) {
-		service := New(newFakeChatUserRepository(), newFakeChatRepository(), &fakeDispatcher{}, newFakeSSOClient(nil), nil)
+		service := New(newFakeChatUserRepository(), newFakeChatRepository(), &fakeDispatcher{}, newFakeProfileClient(nil), nil)
 
 		err := service.DeleteChatUser(context.Background(), chatID, requesterID, requesterID)
 		require.ErrorIs(t, err, errs.ErrChatNotFound)
@@ -949,7 +989,7 @@ func TestDeleteChatUserMissingChatOrRequester(t *testing.T) {
 
 	t.Run("self-removal of absent user", func(t *testing.T) {
 		chat := model.Chat{ID: chatID, IsGroup: true}
-		service, repo, _ := newChatUserTestService(chat, nil, newFakeSSOClient(nil))
+		service, repo, _ := newChatUserTestService(chat, nil, newFakeProfileClient(nil))
 
 		err := service.DeleteChatUser(context.Background(), chatID, requesterID, requesterID)
 		require.ErrorIs(t, err, errs.ErrChatNotFound)
@@ -959,7 +999,7 @@ func TestDeleteChatUserMissingChatOrRequester(t *testing.T) {
 	t.Run("non-member requester", func(t *testing.T) {
 		chat := model.Chat{ID: chatID, IsGroup: true}
 		users := []model.ChatUser{{ID: targetID, ChatID: chatID, Role: model.Common}}
-		service, repo, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
+		service, repo, _ := newChatUserTestService(chat, users, newFakeProfileClient(nil))
 
 		err := service.DeleteChatUser(context.Background(), chatID, targetID, requesterID)
 		require.ErrorIs(t, err, errs.ErrChatNotFound)
@@ -969,7 +1009,7 @@ func TestDeleteChatUserMissingChatOrRequester(t *testing.T) {
 	t.Run("absent target", func(t *testing.T) {
 		chat := model.Chat{ID: chatID, IsGroup: true}
 		users := []model.ChatUser{{ID: requesterID, ChatID: chatID, Role: model.Admin}}
-		service, repo, _ := newChatUserTestService(chat, users, newFakeSSOClient(nil))
+		service, repo, _ := newChatUserTestService(chat, users, newFakeProfileClient(nil))
 
 		err := service.DeleteChatUser(context.Background(), chatID, targetID, requesterID)
 		require.ErrorIs(t, err, errs.ErrUserNotFound)
@@ -991,7 +1031,7 @@ func TestDeleteChatUserMapsRepositoryLastOwnerGuard(t *testing.T) {
 		requesterID:  "requester",
 		otherOwnerID: "other-owner",
 	}
-	service, repo, dispatcher := newChatUserTestService(chat, users, newFakeSSOClient(logins))
+	service, repo, dispatcher := newChatUserTestService(chat, users, newFakeProfileClient(logins))
 	repo.deleteUserErr = repository.ErrLastOwner
 
 	err := service.DeleteChatUser(context.Background(), chatID, requesterID, requesterID)
@@ -1011,7 +1051,7 @@ func TestAddChatUsersPublishesOneEventPerAddedUser(t *testing.T) {
 		{ID: requesterID, ChatID: chatID, Role: model.Admin},
 		{ID: existingID, ChatID: chatID, Role: model.Common},
 	}
-	sso := newFakeSSOClient(map[uuid.UUID]string{
+	sso := newFakeProfileClient(map[uuid.UUID]string{
 		requesterID: "admin",
 		existingID:  "existing",
 		firstNewID:  "new1",
