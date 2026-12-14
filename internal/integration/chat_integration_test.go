@@ -323,7 +323,7 @@ func TestConsumerProcessesKafkaEventsAndUpdatesRedis(t *testing.T) {
 		t.Fatalf("write kafka messages: %v", err)
 	}
 
-	key := "user_info_v2:" + userID.String()
+	key := "user_info:" + userID.String()
 	waitFor(t, 20*time.Second, func() bool {
 		infos, err := userInfoCache.GetUserInfos(ctx, []uuid.UUID{userID})
 		return err == nil && infos[userID].Login == "final_login" && infos[userID].Revision == 2
@@ -348,7 +348,7 @@ func TestConsumerProcessesKafkaEventsAndUpdatesRedis(t *testing.T) {
 		t.Fatalf("redis TTL = %s, want positive", ttl)
 	}
 
-	keys, err := redisClient.Keys(ctx, "user_info_v2:*").Result()
+	keys, err := redisClient.Keys(ctx, "user_info:*").Result()
 	if err != nil {
 		t.Fatalf("redis keys: %v", err)
 	}

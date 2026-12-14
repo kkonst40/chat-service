@@ -12,7 +12,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const userInfoKeyPrefix = "user_info_v2:"
+const userInfoKeyPrefix = "user_info:"
 
 // Entries written before avatar_url was added are missing that field. They
 // are treated as cache misses and rewritten even when revision has not
